@@ -181,6 +181,8 @@ class Order(models.Model):
     total = models.IntegerField(default=0)
     status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Preparing')
     tracker_step = models.IntegerField(default=1)
+    source = models.CharField(max_length=30, null=True, blank=True, default='Counter POS')
+    external_ref = models.CharField(max_length=120, unique=True, null=True, blank=True)
     deducted_payload = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

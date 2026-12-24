@@ -15,7 +15,15 @@ urlpatterns = [
 
     # Protected APIs (Cashier + Admin)
     path('api/state/', views.api_state, name='api_state'),
+    path('api/cloud/sync/', views.api_cloud_sync_now, name='api_cloud_sync_now'),
     path('api/orders/place/', views.api_place_order, name='api_place_order'),
+
+    # Direct Customer App API (Firebase Bearer Auth + CORS)
+    path('customer-api/menu/', views.customer_api_menu, name='customer_api_menu'),
+    path('customer-api/orders/place/', views.customer_api_place_order, name='customer_api_place_order'),
+    path('customer-api/orders/lookup/', views.customer_api_orders_lookup, name='customer_api_orders_lookup'),
+    path('customer-api/orders/<int:order_number>/cancel/', views.customer_api_cancel_order, name='customer_api_cancel_order'),
+    path('customer-api/orders/<int:order_number>/', views.customer_api_order_detail, name='customer_api_order_detail'),
     path('api/orders/<int:order_number>/ready/', views.api_mark_order_ready, name='api_mark_order_ready'),
     path('api/orders/<int:order_number>/tracker/', views.api_update_tracker_step, name='api_update_tracker_step'),
     path('api/reports/sales/', views.api_sales_report, name='api_sales_report'),

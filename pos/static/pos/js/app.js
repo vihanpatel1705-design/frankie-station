@@ -254,24 +254,79 @@
   }
 
   /* ==================== RENDERING ==================== */
-  function renderAll() {
+  const knownOrderNums = new Set(
+    ((state && state.orders) || []).map((o) => Number(o.order_number))
+  );
+
+  function rememberKnownOrders(st) {
+    if (!st || !Array.isArray(st.orders)) return;
+    st.orders.forEach((o) => knownOrderNums.add(Number(o.order_number)));
+  }
+
+  function renderCloudSyncStatus() {
+    const cs = (state && state.cloud_sync) || {};
+    const dot = document.getElementById('cloud-sync-dot');
+    const label = document.getElementById('cloud-sync-label');
+    if (dot) {
+      dot.classList.toggle('is-active', cs.state === 'active');
+      dot.classList.toggle('is-warn', cs.state === 'setup_needed' || cs.state === 'error');
+    }
+    if (label) {
+      if (cs.state === 'active') {
+        label.textContent = 'App Sync: Live Connected';
+      } else if (cs.state === 'setup_needed') {
+        label.textContent = 'App Sync: Setup Needed';
+      } else if (cs.state === 'error') {
+        label.textContent = 'App Sync: Retrying';
+      } else if (cs.state === 'not_configured' || cs.state === 'disabled') {
+        label.textContent = 'App Sync: Local DB Only';
+      } else {
+        label.textContent = 'App Sync: Checking';
+      }
+    }
+
+    const modalCard = document.getElementById('cloud-sync-modal-status');
+    const guideEl = document.getElementById('cloud-sync-setup-guide');
+    const projEl = document.getElementById('cloud-project-id');
+    const preEl = document.getElementById('cloud-rules-pre');
+    if (modalCard) {
+      modalCard.className =
+        'cloud-sync-status-card ' +
+        (cs.state === 'active' ? 'is-active' : cs.state === 'setup_needed' ? 'is-warn' : '');
+      modalCard.innerHTML =
+        `<strong>${escapeHtml(cs.state === 'active' ? 'Connected Live!' : cs.state === 'setup_needed' ? 'Firestore Setup Required' : 'Local Mode')}</strong><br>` +
+        `${escapeHtml(cs.message || 'Same-PC SQLite sync via POS_DB_PATH is always supported.')}`;
+    }
+    if (projEl && cs.project_id) projEl.textContent = cs.project_id;
+    if (preEl && cs.rules_snippet) preEl.textContent = cs.rules_snippet;
+    if (guideEl) {
+      guideEl.classList.toggle('hidden', cs.state === 'active' || cs.state === 'not_configured');
+    }
+  }
+
+  function renderAll(options = {}) {
     if (!state) return;
+    const { preserveEditableTabs = false } = options;
+    rememberKnownOrders(state);
     syncRoleUi();
+    renderCloudSyncStatus();
     renderSidebarBadge();
     renderPosView();
     renderTray();
     renderDashboard();
-    if (isAdmin()) {
+    if (isAdmin() && !preserveEditableTabs) {
       renderVarieties();
       renderInventory();
       renderBom();
     }
     renderLogs();
-    renderSalesReport();
+    if (!preserveEditableTabs || ui.activeTab === 'report') {
+      renderSalesReport();
+    }
     if (ui.activeTab === 'tracker' && ui.trackedOrderNumber) {
       renderTracker();
     }
-    if (ui.activeTab === 'report') {
+    if (!preserveEditableTabs && ui.activeTab === 'report') {
       fetchSalesReport();
     }
   }
@@ -337,8 +392,8 @@
           (o) => `
           <div class="kitchen-item">
             <div>
-              <div class="kitchen-order-id">#${o.order_number} • ${escapeHtml(o.order_type)}</div>
-              <div class="kitchen-order-items">${escapeHtml(o.time_label)} — ${escapeHtml(o.items_summary)}</div>
+              <div class="kitchen-order-id">#${o.order_number} • ${escapeHtml(o.order_type)}${o.source === 'Customer App' ? '<span class="online-source-pill">📱 Customer App</span>' : ''}</div>
+              <div class="kitchen-order-items">${escapeHtml(o.time_label)}${o.customer_display && o.customer_display !== o.order_type ? ` • <strong>${escapeHtml(o.customer_display)}</strong>` : ''} — ${escapeHtml(o.items_summary)}</div>
             </div>
             <div class="kitchen-actions">
               <button type="button" class="btn-track-soft js-track-order" data-order="${o.order_number}" data-from="pos">Track</button>
@@ -735,8 +790,8 @@
         return `
           <tr>
             <td>
-              <div class="order-num-bold">#${o.order_number}</div>
-              <div class="order-meta-sub">${escapeHtml(o.time_label)}<br>${escapeHtml(o.order_type)}</div>
+              <div class="order-num-bold">#${o.order_number}${o.source === 'Customer App' ? '<span class="online-source-pill">App</span>' : ''}</div>
+              <div class="order-meta-sub">${escapeHtml(o.time_label)}<br>${escapeHtml(o.order_type)}${o.customer_display && o.customer_display !== o.order_type ? `<br>${escapeHtml(o.customer_display)}` : ''}</div>
             </td>
             <td style="font-size:12.5px;color:#1e293b;max-width:175px;">${escapeHtml(o.items_summary)}</td>
             <td class="price-cell">₹${o.total}</td>
@@ -1376,6 +1431,7 @@
         });
         ui.tray = [];
         document.getElementById('tray-customer-note').value = '';
+        rememberKnownOrders(data.state);
         state = data.state;
         renderAll();
         showReceiptModal(data.order);
@@ -1518,6 +1574,48 @@
 
     // Print Receipt
     document.getElementById('btn-print-receipt').addEventListener('click', () => window.print());
+
+    // Cloud Sync Modal & Actions
+    const syncStatusBtn = document.getElementById('btn-cloud-sync-status');
+    if (syncStatusBtn) {
+      syncStatusBtn.addEventListener('click', () => {
+        renderCloudSyncStatus();
+        openModal('modal-cloud-sync');
+      });
+    }
+    const syncNowBtn = document.getElementById('btn-cloud-sync-now');
+    if (syncNowBtn) {
+      syncNowBtn.addEventListener('click', async () => {
+        const orig = syncNowBtn.textContent;
+        syncNowBtn.disabled = true;
+        syncNowBtn.textContent = 'Syncing...';
+        try {
+          const data = await apiPost('/api/cloud/sync/', {});
+          state = data.state;
+          renderAll();
+          const cs = (state && state.cloud_sync) || {};
+          showToast(cs.state === 'active' ? 'Live synced with Customer App!' : (cs.message || 'Sync checked'), cs.state === 'error');
+        } catch (err) {
+          showToast(err.message, true);
+        } finally {
+          syncNowBtn.disabled = false;
+          syncNowBtn.textContent = orig;
+        }
+      });
+    }
+    const copyRulesBtn = document.getElementById('btn-copy-firestore-rules');
+    if (copyRulesBtn) {
+      copyRulesBtn.addEventListener('click', async () => {
+        const text = (document.getElementById('cloud-rules-pre') || {}).textContent || '';
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast('Firestore Security Rules copied!');
+        } catch {
+          showToast('Select the rules box and press Ctrl+C to copy');
+        }
+      });
+    }
 
     // Confirm Modal OK
     document.getElementById('confirm-ok-btn').addEventListener('click', async () => {
@@ -1927,9 +2025,62 @@
     });
   }
 
+  function startLivePosPolling() {
+    let pollInFlight = false;
+    setInterval(async () => {
+      if (document.visibilityState === 'hidden' || pollInFlight) return;
+      const anyModalOpen = Boolean(document.querySelector('.modal-backdrop:not(.hidden)'));
+      if (anyModalOpen) return;
+
+      const activeTag = document.activeElement ? document.activeElement.tagName : '';
+      const typingInsideEditableTab =
+        (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') &&
+        (ui.activeTab === 'varieties' || ui.activeTab === 'inventory' || ui.activeTab === 'bom' || ui.activeTab === 'report');
+      if (typingInsideEditableTab) return;
+
+      pollInFlight = true;
+      try {
+        const res = await fetch('/api/state/', { method: 'GET' });
+        if (res.status === 401 || !res.ok) return;
+        const data = await res.json();
+        if (!data || !data.ok || !data.state) return;
+
+        const nextState = data.state;
+        const incomingNew = (nextState.orders || []).filter(
+          (o) => !knownOrderNums.has(Number(o.order_number)) && o.status !== 'Cancelled'
+        );
+
+        state = nextState;
+        const editingTabs = ui.activeTab === 'varieties' || ui.activeTab === 'inventory' || ui.activeTab === 'bom';
+        renderAll({ preserveEditableTabs: editingTabs });
+        if (ui.activeTab === 'report') {
+          fetchSalesReport();
+        }
+
+        if (incomingNew.length > 0) {
+          const newest = incomingNew[0];
+          const kCard = document.querySelector('.kitchen-card');
+          if (kCard) {
+            kCard.classList.add('has-new-online');
+            setTimeout(() => kCard.classList.remove('has-new-online'), 4500);
+          }
+          const who = newest.customer_display && newest.customer_display !== newest.order_type
+            ? ` (${newest.customer_display})`
+            : '';
+          showToast(`New Customer Order #${newest.order_number}${who} added to Kitchen Queue!`);
+        }
+      } catch {
+        // Ignore transient offline errors during background poll
+      } finally {
+        pollInFlight = false;
+      }
+    }, 4000);
+  }
+
   bindEvents();
   if (ui.trackedOrderNumber) {
     switchTab('tracker');
   }
   renderAll();
+  startLivePosPolling();
 })();

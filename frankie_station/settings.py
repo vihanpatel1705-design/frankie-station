@@ -1,6 +1,7 @@
 """Django settings for frankie_station project."""
 
 import os
+import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -134,3 +135,8 @@ FIREBASE_WEB_CONFIG = {
 }
 
 FIREBASE_SERVICE_ACCOUNT_PATH = os.environ.get('FIREBASE_SERVICE_ACCOUNT_PATH', '').strip()
+
+# Bidirectional Firebase Firestore sync connecting POS <-> Customer App (PWA & APK).
+# Automatically disabled during automated Django unit tests unless overridden in test settings.
+_CLOUD_ENV = os.environ.get('POS_ENABLE_CLOUD_SYNC', '').strip().lower()
+ENABLE_CLOUD_SYNC = False if 'test' in sys.argv else (_CLOUD_ENV != 'false')

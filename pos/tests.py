@@ -287,6 +287,9 @@ class FirebaseAuthAndRoleTests(TestCase):
         self.assertEqual(first_res.status_code, 200)
         self.assertTrue(first_res.json()['ok'])
         self.assertEqual(first_res.json()['user']['role'], 'admin')
+        first_user = StaffProfile.objects.get(firebase_uid='uid-first-owner').user
+        self.assertTrue(first_user.is_staff)
+        self.assertTrue(first_user.is_superuser)
         self.anon.post('/api/auth/logout/', data='{}', content_type='application/json')
 
         # 2. Second user with unverified email -> Cashier, rejects with 403 email_not_verified (ignores spoofed client role)
@@ -606,3 +609,198 @@ class SalesReportTests(TestCase):
             last_row = rows[-1]
             k_cell = next(c for c in last_row.findall('s:c', ns) if c.attrib.get('r', '').startswith('K'))
             self.assertEqual(k_cell.find('s:v', ns).text, '1173')
+
+
+class CustomerPosIntegrationTests(TestCase):
+    def setUp(self):
+        seed_demo_data(force=True)
+        self.client, self.admin_user = _create_staff_client(
+            uid='test-pos-admin',
+            email='admin@frankiestation.com',
+            full_name='POS Admin',
+            role=StaffProfile.ROLE_ADMIN,
+        )
+
+    def test_direct_customer_api_places_and_cancels_orders_with_pos_sync(self):
+        unauth = Client().get('/customer-api/menu/')
+        self.assertEqual(unauth.status_code, 401)
+
+        with patch('pos.views.verify_firebase_token') as mock_verify:
+            mock_verify.return_value = {
+                'uid': 'uid-customer-99',
+                'email': 'riya@example.com',
+                'name': 'Riya Patel',
+            }
+            c = Client()
+            hdr = {'HTTP_AUTHORIZATION': 'Bearer fake-customer-token'}
+
+            menu_res = c.get('/customer-api/menu/', **hdr)
+            self.assertEqual(menu_res.status_code, 200)
+            menu_items = menu_res.json()['menu']['items']
+            self.assertEqual(len(menu_items), 7)
+
+            aloo = FrankieVariety.objects.get(name='Classic Veg Aloo Frankie')
+            masala = Ingredient.objects.get(name='Spiced Aloo Masala')
+            before_stock = masala.current_stock
+
+            place_res = c.post(
+                '/customer-api/orders/place/',
+                data=json.dumps({
+                    'customer_name': 'Riya Patel',
+                    'customer_phone': '9876500000',
+                    'order_type': 'Takeaway / Parcel',
+                    'table_or_note': 'Extra crisp',
+                    'items': [{'menu_item_id': aloo.id, 'quantity': 2}],
+                    'client_order_id': 'app_doc_991',
+                }),
+                content_type='application/json',
+                **hdr,
+            )
+            self.assertEqual(place_res.status_code, 200)
+            placed = place_res.json()['order']
+            self.assertEqual(placed['order_number'], 114)
+            self.assertEqual(placed['source'], 'Customer App')
+
+            # POS Kitchen Queue now sees Order #114 cleanly
+            state_res = self.client.get('/api/state/')
+            self.assertEqual(state_res.status_code, 200)
+            ord114 = next(o for o in state_res.json()['state']['orders'] if o['order_number'] == 114)
+            self.assertEqual(ord114['source'], 'Customer App')
+            self.assertIn('Riya Patel', ord114['customer_display'])
+
+            masala.refresh_from_db()
+            self.assertLess(masala.current_stock, before_stock)
+
+            # Cancel while still at step 1 -> succeeds & restores stock
+            can1 = c.post('/customer-api/orders/114/cancel/', data='{}', content_type='application/json', **hdr)
+            self.assertEqual(can1.status_code, 200)
+            masala.refresh_from_db()
+            self.assertEqual(masala.current_stock, before_stock)
+
+            # Place another order #115, advance POS tracker to step 2 -> Customer cancel blocked with 409
+            place_res2 = c.post(
+                '/customer-api/orders/place/',
+                data=json.dumps({
+                    'customer_name': 'Riya Patel',
+                    'order_type': 'Dine-In',
+                    'items': [{'menu_item_id': aloo.id, 'quantity': 1}],
+                }),
+                content_type='application/json',
+                **hdr,
+            )
+            ord115_num = place_res2.json()['order']['order_number']
+            self.client.post(
+                f'/api/orders/{ord115_num}/tracker/',
+                data=json.dumps({'tracker_step': 2}),
+                content_type='application/json',
+            )
+            can2 = c.post(f'/customer-api/orders/{ord115_num}/cancel/', data='{}', content_type='application/json', **hdr)
+            self.assertEqual(can2.status_code, 409)
+            self.assertEqual(can2.json()['code'], 'order_preparing')
+
+    def test_cloud_sync_imports_idempotently_and_processes_cancels(self):
+        from django.test import override_settings
+        from pos import cloud_sync
+
+        store_docs = {
+            'customer_orders': {
+                'app_cloud_1': {
+                    'customer_uid': 'uid-1',
+                    'customer_name': 'Karan Shah',
+                    'customer_phone': '9000011111',
+                    'order_type': 'Takeaway / Parcel',
+                    'table_or_note': 'No onion',
+                    'items': [{'menu_item_id': 999, 'frankie_name': 'Classic Veg Frankie', 'quantity': 1}],
+                    'status': 'Preparing',
+                    'tracker_step': 1,
+                    'pos_synced': False,
+                    'cancel_requested': False,
+                    'created_at_iso': '2026-12-24T10:00:00+00:00',
+                }
+            },
+            'station_config': {},
+        }
+
+        class FakeDocRef:
+            def __init__(self, col_name, doc_id):
+                self.col_name = col_name
+                self.doc_id = doc_id
+
+            def set(self, data, merge=False):
+                col = store_docs.setdefault(self.col_name, {})
+                if merge and self.doc_id in col:
+                    col[self.doc_id] = {**col[self.doc_id], **data}
+                else:
+                    col[self.doc_id] = dict(data)
+
+        class FakeSnap:
+            def __init__(self, col_name, doc_id, data):
+                self.id = doc_id
+                self._data = data
+                self.reference = FakeDocRef(col_name, doc_id)
+
+            def to_dict(self):
+                return dict(self._data)
+
+        class FakeQuery:
+            def __init__(self, col_name, field_name, target_val):
+                self.col_name = col_name
+                self.field_name = field_name
+                self.target_val = target_val
+
+            def limit(self, _n):
+                return self
+
+            def stream(self):
+                col = store_docs.get(self.col_name, {})
+                return [
+                    FakeSnap(self.col_name, k, v)
+                    for k, v in col.items()
+                    if v.get(self.field_name) == self.target_val
+                ]
+
+        class FakeCollection:
+            def __init__(self, name):
+                self.name = name
+
+            def where(self, filter=None):
+                return FakeQuery(self.name, filter.field_path, filter.value)
+
+            def document(self, doc_id):
+                return FakeDocRef(self.name, doc_id)
+
+        class FakeFirestore:
+            def collection(self, name):
+                return FakeCollection(name)
+
+        fake_db = FakeFirestore()
+        cloud_sync._LAST_POLL_TS = 0.0
+        cloud_sync._MENU_PUSHED_ONCE = False
+
+        with override_settings(
+            ENABLE_CLOUD_SYNC=True,
+            FIREBASE_WEB_CONFIG={
+                'apiKey': 'AIzaSyTest123456',
+                'authDomain': 'frankie-station-dc4a1.firebaseapp.com',
+                'projectId': 'frankie-station-dc4a1',
+                'appId': '1:12345:web:67890',
+            },
+        ), patch('pos.cloud_sync.get_firestore_client', return_value=fake_db):
+            status = cloud_sync.sync_with_cloud(force=True)
+            self.assertEqual(status['state'], 'active')
+            self.assertTrue(store_docs['customer_orders']['app_cloud_1']['pos_synced'])
+            ord_num = store_docs['customer_orders']['app_cloud_1']['order_number']
+            self.assertEqual(ord_num, 114)
+            self.assertEqual(Order.objects.filter(external_ref='app_cloud_1').count(), 1)
+            self.assertIn('live_menu', store_docs['station_config'])
+
+            # Second pass cannot duplicate the order
+            store_docs['customer_orders']['app_cloud_1']['pos_synced'] = False
+            cloud_sync.sync_with_cloud(force=True)
+            self.assertEqual(Order.objects.filter(external_ref='app_cloud_1').count(), 1)
+
+            # Customer requests cancel while step == 1 -> cancelled & stock restored
+            store_docs['customer_orders']['app_cloud_1']['cancel_requested'] = True
+            cloud_sync.sync_with_cloud(force=True)
+            self.assertEqual(Order.objects.get(order_number=ord_num).status, 'Cancelled')
+            self.assertEqual(store_docs['customer_orders']['app_cloud_1']['status'], 'Cancelled')

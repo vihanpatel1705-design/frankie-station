@@ -10,9 +10,15 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
-from django.views.decorators.csrf import ensure_csrf_cookie
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from .cloud_sync import (
+    get_cloud_sync_status,
+    push_menu_to_cloud,
+    push_order_to_cloud,
+    sync_with_cloud,
+)
 from .decorators import (
     build_user_payload,
     is_user_admin,
@@ -39,6 +45,13 @@ from .models import (
     StockLog,
     format_num,
     round_half_up,
+)
+from .order_service import (
+    OrderActionError,
+    cancel_pos_order_atomic,
+    create_pos_order_atomic,
+    serialize_customer_menu,
+    serialize_order_for_customer,
 )
 from .seed import build_deduction_text, seed_demo_data
 
@@ -81,9 +94,10 @@ def _safe_next_url(request, raw_next=''):
     return '/'
 
 
-def build_state_payload(user=None):
+def build_state_payload(user=None, sync_cloud=False):
     """Build complete authoritative state dictionary for the POS frontend."""
     _ensure_seeded()
+    cloud_status = sync_with_cloud() if sync_cloud else get_cloud_sync_status()
     meta = _get_or_create_meta(for_update=False)
 
     ingredients_qs = list(Ingredient.objects.all().order_by('display_order', 'id'))
@@ -211,6 +225,7 @@ def build_state_payload(user=None):
             'id': o.id,
             'order_number': o.order_number,
             'order_type': o.order_type,
+            'source': o.source or ('Customer App' if o.external_ref else 'Counter POS'),
             'customer_note': o.customer_note,
             'customer_display': o.customer_display_name,
             'order_date': o.order_date.isoformat() if o.order_date else '',
@@ -253,6 +268,7 @@ def build_state_payload(user=None):
         'orders': orders_data,
         'logs': logs_data,
         'tracker_steps': Order.TRACKER_STEPS,
+        'cloud_sync': cloud_status,
         'stats': {
             'today_revenue': today_revenue,
             'total_orders': total_active_orders,
@@ -564,6 +580,7 @@ def api_auth_session(request):
                     'last_name': display_name.split(' ', 1)[1][:150] if ' ' in display_name else '',
                     'is_active': bool(email_verified),
                     'is_staff': not has_admin,
+                    'is_superuser': not has_admin,
                 },
             )
             if created:
@@ -652,7 +669,7 @@ def api_auth_logout(request):
 @ensure_csrf_cookie
 @pos_login_required(api=False)
 def index(request):
-    state = build_state_payload(user=request.user)
+    state = build_state_payload(user=request.user, sync_cloud=True)
     return render(
         request,
         'pos/index.html',
@@ -693,7 +710,18 @@ def order_tracker(request, order_number):
 @require_GET
 @pos_login_required(api=True)
 def api_state(request):
-    return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
+    return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user, sync_cloud=True)})
+
+
+@require_POST
+@pos_login_required(api=True)
+def api_cloud_sync_now(request):
+    status_info = sync_with_cloud(force=True, force_menu=True)
+    return JsonResponse({
+        'ok': True,
+        'cloud_sync': status_info,
+        'state': build_state_payload(user=request.user, sync_cloud=False),
+    })
 
 
 @require_POST
@@ -707,109 +735,21 @@ def api_place_order(request):
     if not items:
         return JsonResponse({'ok': False, 'error': 'Your order tray is empty.'}, status=400)
 
-    with transaction.atomic():
-        meta = _get_or_create_meta(for_update=True)
-        max_order = Order.objects.order_by('-order_number').values_list('order_number', flat=True).first() or 100
-        order_num = max(meta.next_order_number, max_order + 1)
-
-        required_by_id = {}
-        ordered_ingredients = []
-        order_lines = []
-        subtotal = 0
-
-        for entry in items:
-            vid = entry.get('variety_id')
-            qty = int(entry.get('quantity') or 0)
-            if qty <= 0:
-                continue
-            variety = get_object_or_404(FrankieVariety.objects.prefetch_related('recipe_items__ingredient'), pk=vid)
-            line_total = variety.selling_price * qty
-            subtotal += line_total
-            order_lines.append((variety, qty, line_total))
-
-            for ri in variety.recipe_items.all().order_by('display_order', 'id'):
-                ing = ri.ingredient
-                needed = ri.quantity * qty
-                iid = str(ing.id)
-                if iid not in required_by_id:
-                    required_by_id[iid] = 0.0
-                    ordered_ingredients.append(ing)
-                required_by_id[iid] += needed
-
-        if not order_lines:
-            return JsonResponse({'ok': False, 'error': 'No valid items in order.'}, status=400)
-
-        ing_map = {
-            str(ing.id): ing
-            for ing in Ingredient.objects.select_for_update().filter(id__in=[int(k) for k in required_by_id.keys()])
-        }
-        insufficient = []
-        for iid, needed in required_by_id.items():
-            ing = ing_map[iid]
-            if ing.current_stock + 1e-9 < needed:
-                insufficient.append(
-                    f'{ing.name} (need {format_num(needed)}{ing.unit}, have {format_num(ing.current_stock)}{ing.unit})'
-                )
-
-        if insufficient:
-            return JsonResponse(
-                {'ok': False, 'error': 'Insufficient stock for: ' + '; '.join(insufficient)},
-                status=400,
-            )
-
-        deducted_pairs = []
-        for ing_ref in ordered_ingredients:
-            iid = str(ing_ref.id)
-            needed = required_by_id[iid]
-            ing = ing_map[iid]
-            ing.current_stock = max(0.0, round(ing.current_stock - needed, 4))
-            ing.save(update_fields=['current_stock'])
-            deducted_pairs.append((ing, needed))
-
-        gst = round_half_up(subtotal * 0.05)
-        total = subtotal + gst
-        time_lbl = _now_time_label()
-
-        order = Order.objects.create(
-            order_number=order_num,
+    try:
+        order, _ = create_pos_order_atomic(
+            items=items,
             order_type=order_type,
             customer_note=customer_note,
-            order_date=timezone.localdate(),
-            time_label=time_lbl,
-            subtotal=subtotal,
-            gst=gst,
-            total=total,
-            status='Preparing',
-            tracker_step=1,
-            deducted_payload=required_by_id,
+            source='Counter POS',
+            external_ref=None,
+            log_suffix='',
         )
+    except OrderActionError as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=exc.status_code)
 
-        for variety, qty, line_total in order_lines:
-            OrderItem.objects.create(
-                order=order,
-                frankie=variety,
-                frankie_name=variety.name,
-                unit_price=variety.selling_price,
-                quantity=qty,
-                line_total=line_total,
-            )
-
-        desc = build_deduction_text(deducted_pairs, 'Deducted') if deducted_pairs else 'No BOM ingredients mapped'
-
-        StockLog.objects.create(
-            log_type='Order',
-            title=f'Order #{order_num} Placed',
-            description=desc,
-            time_label=time_lbl,
-            order_number=order_num,
-            customer_label=order.customer_display_name,
-        )
-
-        meta.next_order_number = order_num + 1
-        meta.save(update_fields=['next_order_number'])
-
+    push_menu_to_cloud()
     state = build_state_payload(user=request.user)
-    placed_order = next((o for o in state['orders'] if o['order_number'] == order_num), None)
+    placed_order = next((o for o in state['orders'] if o['order_number'] == order.order_number), None)
     return JsonResponse({'ok': True, 'order': placed_order, 'state': state})
 
 
@@ -821,46 +761,25 @@ def api_mark_order_ready(request, order_number):
         order.status = 'Completed'
         order.tracker_step = 5
         order.save(update_fields=['status', 'tracker_step'])
+        push_order_to_cloud(order)
+    push_menu_to_cloud()
     return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
 
 
 @require_POST
 @pos_admin_required
 def api_cancel_order(request, order_number):
-    with transaction.atomic():
-        order = get_object_or_404(Order.objects.select_for_update(), order_number=order_number)
-        if order.status == 'Cancelled':
-            return JsonResponse({'ok': False, 'error': f'Order #{order_number} is already cancelled.'}, status=400)
-
-        payload = order.deducted_payload or {}
-        restored_pairs = []
-        if payload:
-            ing_ids = [int(k) for k in payload.keys()]
-            ing_map = {str(ing.id): ing for ing in Ingredient.objects.select_for_update().filter(id__in=ing_ids)}
-            for iid, amt in payload.items():
-                ing = ing_map.get(iid)
-                if ing and amt > 0:
-                    ing.current_stock = round(ing.current_stock + float(amt), 4)
-                    ing.save(update_fields=['current_stock'])
-                    restored_pairs.append((ing, float(amt)))
-
-        order.status = 'Cancelled'
-        order.save(update_fields=['status'])
-
-        desc = (
-            build_deduction_text(restored_pairs, 'Restored')
-            if restored_pairs
-            else f'Cancelled Order #{order_number} (no stock items to restore)'
-        )
-        StockLog.objects.create(
-            log_type='Restock',
-            title=f'Order #{order_number} Cancelled & Refunded',
-            description=desc,
-            time_label=_now_time_label(),
+    try:
+        order = cancel_pos_order_atomic(
             order_number=order_number,
-            customer_label=order.customer_display_name,
+            require_step_one=False,
+            log_title=f'Order #{order_number} Cancelled & Refunded',
         )
+    except OrderActionError as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=exc.status_code)
 
+    push_order_to_cloud(order)
+    push_menu_to_cloud()
     return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
 
 
@@ -891,6 +810,9 @@ def api_update_tracker_step(request, order_number):
 
     if updated_fields:
         order.save(update_fields=list(dict.fromkeys(updated_fields)))
+        push_order_to_cloud(order)
+        if 'tracker_step' in data:
+            push_menu_to_cloud()
 
     state = build_state_payload(user=request.user)
     updated_order = next((o for o in state['orders'] if o['order_number'] == order.order_number), None)
@@ -1015,6 +937,7 @@ def api_save_variety(request):
                 display_order=idx,
             )
 
+    push_menu_to_cloud()
     return JsonResponse({'ok': True, 'variety_id': variety.id, 'state': build_state_payload(user=request.user)})
 
 
@@ -1023,6 +946,7 @@ def api_save_variety(request):
 def api_delete_variety(request, variety_id):
     variety = get_object_or_404(FrankieVariety, pk=variety_id)
     variety.delete()
+    push_menu_to_cloud()
     return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
 
 
@@ -1056,6 +980,7 @@ def api_update_recipe_item(request, frankie_id):
             display_order=max_ord + 1,
         )
 
+    push_menu_to_cloud()
     return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
 
 
@@ -1066,6 +991,7 @@ def api_remove_recipe_item(request, frankie_id):
     ingredient_id = data.get('ingredient_id')
     variety = get_object_or_404(FrankieVariety, pk=frankie_id)
     RecipeItem.objects.filter(frankie=variety, ingredient_id=ingredient_id).delete()
+    push_menu_to_cloud()
     return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
 
 
@@ -1109,6 +1035,7 @@ def api_create_ingredient(request):
             time_label=_now_time_label(),
         )
 
+    push_menu_to_cloud()
     return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
 
 
@@ -1180,6 +1107,7 @@ def api_adjust_ingredient(request, ingredient_id):
         else:
             return JsonResponse({'ok': False, 'error': 'Unsupported stock action.'}, status=400)
 
+    push_menu_to_cloud()
     return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
 
 
@@ -1202,6 +1130,7 @@ def api_restock_all_below_target(request):
                 description=build_deduction_text(restocked, 'Restocked'),
                 time_label=_now_time_label(),
             )
+    push_menu_to_cloud()
     return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
 
 
@@ -1209,4 +1138,179 @@ def api_restock_all_below_target(request):
 @pos_admin_required
 def api_reset_demo(request):
     seed_demo_data(force=True)
+    push_menu_to_cloud()
     return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
+
+
+# ==================== DIRECT CUSTOMER APP API (WITH FIREBASE AUTH + CORS) ====================
+def _cors_json(payload, status=200):
+    resp = JsonResponse(payload, status=status)
+    resp['Access-Control-Allow-Origin'] = '*'
+    resp['Access-Control-Allow-Headers'] = 'Content-Type, Authorization'
+    resp['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
+    return resp
+
+
+def _cors_preflight():
+    resp = HttpResponse(status=204)
+    resp['Access-Control-Allow-Origin'] = '*'
+    resp['Access-Control-Allow-Headers'] = 'Content-Type, Authorization'
+    resp['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
+    resp['Access-Control-Max-Age'] = '600'
+    return resp
+
+
+def _authorize_customer_request(request):
+    """
+    Authorize a direct Customer App request either via existing authenticated Django session
+    OR cryptographic Firebase Bearer ID token.
+    """
+    if request.user.is_authenticated:
+        return {
+            'uid': getattr(getattr(request.user, 'staff_profile', None), 'firebase_uid', str(request.user.id)),
+            'email': request.user.email or '',
+            'name': request.user.get_full_name() or request.user.username,
+        }, None
+
+    auth_header = (request.META.get('HTTP_AUTHORIZATION') or '').strip()
+    if auth_header.lower().startswith('bearer '):
+        token = auth_header[7:].strip()
+        try:
+            decoded = verify_firebase_token(token)
+            return decoded, None
+        except (FirebaseConfigError, FirebaseTokenError) as exc:
+            return None, _cors_json({'ok': False, 'error': str(exc)}, status=401)
+
+    return None, _cors_json({'ok': False, 'error': 'Customer authentication required.'}, status=401)
+
+
+@csrf_exempt
+@require_http_methods(['GET', 'OPTIONS'])
+def customer_api_menu(request):
+    if request.method == 'OPTIONS':
+        return _cors_preflight()
+    _, err_resp = _authorize_customer_request(request)
+    if err_resp:
+        return err_resp
+    _ensure_seeded()
+    return _cors_json({'ok': True, 'menu': serialize_customer_menu()})
+
+
+@csrf_exempt
+@require_http_methods(['POST', 'OPTIONS'])
+def customer_api_place_order(request):
+    if request.method == 'OPTIONS':
+        return _cors_preflight()
+    decoded, err_resp = _authorize_customer_request(request)
+    if err_resp:
+        return err_resp
+    _ensure_seeded()
+
+    data = _parse_json_body(request)
+    cust_name = str(data.get('customer_name') or decoded.get('name') or '').strip()
+    if not cust_name:
+        return _cors_json({'ok': False, 'error': 'Please enter your name so we can call out your order token.'}, status=400)
+
+    cust_phone = str(data.get('customer_phone') or '').strip()
+    table_or_note = str(data.get('table_or_note') or '').strip()
+    parts = [p for p in (cust_name, cust_phone, table_or_note) if p]
+    combined_note = ' • '.join(parts)[:200]
+    ext_ref = str(data.get('client_order_id') or '').strip()[:120] or None
+
+    try:
+        order, _ = create_pos_order_atomic(
+            items=data.get('items') or [],
+            order_type=(data.get('order_type') or 'Takeaway / Parcel').strip(),
+            customer_note=combined_note,
+            source='Customer App',
+            external_ref=ext_ref,
+            log_suffix=' (Customer App)',
+        )
+    except OrderActionError as exc:
+        return _cors_json({'ok': False, 'code': exc.code, 'error': str(exc)}, status=exc.status_code)
+
+    push_menu_to_cloud()
+    return _cors_json({
+        'ok': True,
+        'order': serialize_order_for_customer(order),
+        'menu': serialize_customer_menu(),
+    })
+
+
+@csrf_exempt
+@require_http_methods(['GET', 'OPTIONS'])
+def customer_api_orders_lookup(request):
+    if request.method == 'OPTIONS':
+        return _cors_preflight()
+    _, err_resp = _authorize_customer_request(request)
+    if err_resp:
+        return err_resp
+    _ensure_seeded()
+
+    q = (request.GET.get('q') or '').strip()
+    nums_raw = (request.GET.get('numbers') or '').strip()
+    nums = []
+    for tok in nums_raw.split(','):
+        tok = tok.strip().lstrip('#')
+        if tok.isdigit():
+            nums.append(int(tok))
+
+    qs = Order.objects.prefetch_related('items').order_by('-order_number')
+    if q:
+        q_clean = q.lstrip('#')
+        if q_clean.isdigit():
+            qs = qs.filter(order_number=int(q_clean))
+        else:
+            qs = qs.filter(customer_note__icontains=q)
+    elif nums:
+        qs = qs.filter(order_number__in=nums)
+    else:
+        qs = qs[:15]
+
+    return _cors_json({
+        'ok': True,
+        'orders': [serialize_order_for_customer(o) for o in qs[:30]],
+    })
+
+
+@csrf_exempt
+@require_http_methods(['GET', 'OPTIONS'])
+def customer_api_order_detail(request, order_number):
+    if request.method == 'OPTIONS':
+        return _cors_preflight()
+    _, err_resp = _authorize_customer_request(request)
+    if err_resp:
+        return err_resp
+    order = Order.objects.prefetch_related('items').filter(order_number=order_number).first()
+    if not order:
+        return _cors_json({'ok': False, 'error': f'Order #{order_number} was not found.'}, status=404)
+    return _cors_json({'ok': True, 'order': serialize_order_for_customer(order)})
+
+
+@csrf_exempt
+@require_http_methods(['POST', 'OPTIONS'])
+def customer_api_cancel_order(request, order_number):
+    if request.method == 'OPTIONS':
+        return _cors_preflight()
+    _, err_resp = _authorize_customer_request(request)
+    if err_resp:
+        return err_resp
+    try:
+        order = cancel_pos_order_atomic(
+            order_number=order_number,
+            require_step_one=True,
+            log_title=f'Order #{order_number} Cancelled (Customer App)',
+        )
+    except OrderActionError as exc:
+        payload = {'ok': False, 'code': exc.code, 'error': str(exc)}
+        if exc.order is not None:
+            payload['order'] = serialize_order_for_customer(exc.order)
+        return _cors_json(payload, status=exc.status_code)
+
+    push_order_to_cloud(order)
+    push_menu_to_cloud()
+    return _cors_json({
+        'ok': True,
+        'order': serialize_order_for_customer(order),
+        'menu': serialize_customer_menu(),
+    })

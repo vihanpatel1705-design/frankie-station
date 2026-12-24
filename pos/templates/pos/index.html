@@ -207,6 +207,10 @@
                 </svg>
                 <span>Today's Sales: <strong id="pos-today-sales">₹4754</strong></span>
               </div>
+              <button type="button" class="status-chip status-chip-sync" id="btn-cloud-sync-status" title="Check live Customer App sync status">
+                <span class="sync-dot" id="cloud-sync-dot"></span>
+                <span id="cloud-sync-label">App Sync: Checking...</span>
+              </button>
             </div>
 
             <!-- Menu Table Card -->
@@ -1014,6 +1018,33 @@
         <div class="modal-footer">
           <button type="button" class="btn-modal-cancel" data-close="modal-restock-list">Close</button>
           <button type="button" class="btn-primary" id="btn-restock-all-target">Restock All to Target</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Cloud Sync Status & Customer App Connection -->
+  <div class="modal-backdrop hidden" id="modal-cloud-sync">
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <h3 class="modal-title">Customer App &amp; POS Live Sync</h3>
+        <button type="button" class="modal-close" data-close="modal-cloud-sync">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="cloud-sync-status-card" id="cloud-sync-modal-status"></div>
+        <div id="cloud-sync-setup-guide" class="cloud-sync-guide hidden">
+          <div class="cloud-guide-title">1-Time Firebase Cloud Firestore Setup (Free Spark Plan)</div>
+          <ol class="cloud-guide-steps">
+            <li>Open <strong>Firebase Console &rarr; Build &rarr; Firestore Database</strong> for project <code id="cloud-project-id">frankie-station-dc4a1</code> and click <strong>Create database</strong> (Standard edition, Start in production mode).</li>
+            <li>Open the <strong>Rules</strong> tab in Firestore Database, paste the security rules below, and click <strong>Publish</strong>.</li>
+            <li>Click <strong>Sync Now</strong> below — menu prices, stock quantities, new online orders, cancellations, and live tracker steps will sync automatically!</li>
+          </ol>
+          <pre class="cloud-rules-pre" id="cloud-rules-pre"></pre>
+          <button type="button" class="btn-outline" id="btn-copy-firestore-rules" style="margin-top:8px;">Copy Security Rules</button>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-modal-cancel" data-close="modal-cloud-sync">Close</button>
+          <button type="button" class="btn-primary" id="btn-cloud-sync-now">Sync Now</button>
         </div>
       </div>
     </div>
