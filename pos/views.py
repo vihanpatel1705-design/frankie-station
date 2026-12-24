@@ -1,0 +1,1212 @@
+import csv
+import json
+from collections import defaultdict
+from datetime import date, timedelta
+
+from django.conf import settings
+from django.contrib.auth import get_user_model, login, logout
+from django.db import transaction
+from django.http import HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.http import require_GET, require_POST
+
+from .decorators import (
+    build_user_payload,
+    is_user_admin,
+    is_user_authorized,
+    pos_admin_required,
+    pos_login_required,
+)
+from .excel_export import build_sales_report_xlsx
+from .firebase_auth import (
+    FirebaseConfigError,
+    FirebaseTokenError,
+    get_firebase_setup_hint,
+    is_firebase_web_configured,
+    verify_firebase_token,
+)
+from .models import (
+    FrankieVariety,
+    Ingredient,
+    Order,
+    OrderItem,
+    RecipeItem,
+    StaffProfile,
+    StationMeta,
+    StockLog,
+    format_num,
+    round_half_up,
+)
+from .seed import build_deduction_text, seed_demo_data
+
+
+def _now_time_label():
+    now = timezone.localtime()
+    return now.strftime('%I:%M %p').lower()
+
+
+def _ensure_seeded():
+    if not Ingredient.objects.exists() and not StationMeta.objects.exists():
+        seed_demo_data(force=False)
+
+
+def _get_or_create_meta(for_update=False):
+    qs = StationMeta.objects.select_for_update() if for_update else StationMeta.objects
+    meta, _ = qs.get_or_create(
+        pk=1,
+        defaults={
+            'wastage_loss': 338.0,
+            'next_order_number': 114,
+            'base_revenue': 3581,
+            'base_orders': 5,
+            'base_frankies': 25,
+            'base_bestseller_name': 'Franki Station Special',
+            'base_bestseller_qty': 13,
+        },
+    )
+    return meta
+
+
+def _safe_next_url(request, raw_next=''):
+    candidate = (raw_next or '').strip()
+    if candidate and url_has_allowed_host_and_scheme(
+        url=candidate,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return candidate
+    return '/'
+
+
+def build_state_payload(user=None):
+    """Build complete authoritative state dictionary for the POS frontend."""
+    _ensure_seeded()
+    meta = _get_or_create_meta(for_update=False)
+
+    ingredients_qs = list(Ingredient.objects.all().order_by('display_order', 'id'))
+    varieties_qs = list(
+        FrankieVariety.objects.prefetch_related('recipe_items__ingredient').order_by('display_order', 'id')
+    )
+    orders_qs = list(Order.objects.prefetch_related('items').order_by('-order_number'))
+    logs_qs = list(StockLog.objects.all().order_by('-id'))
+
+    ingredients_data = []
+    total_stock_val_raw = 0.0
+    below_target_count = 0
+    below_target_est_raw = 0.0
+    low_out_count = 0
+
+    for ing in ingredients_qs:
+        val_raw = ing.current_stock * ing.cost_per_unit
+        total_stock_val_raw += val_raw
+        is_below_target = ing.current_stock < ing.target_stock
+        shortfall = max(0.0, ing.target_stock - ing.current_stock)
+        shortfall_cost = shortfall * ing.cost_per_unit
+        if is_below_target:
+            below_target_count += 1
+            below_target_est_raw += shortfall_cost
+        if ing.current_stock <= ing.min_alert:
+            low_out_count += 1
+
+        ingredients_data.append({
+            'id': ing.id,
+            'name': ing.name,
+            'category': ing.category,
+            'unit': ing.unit,
+            'current_stock': round(ing.current_stock, 4),
+            'target_stock': round(ing.target_stock, 4),
+            'min_alert': round(ing.min_alert, 4),
+            'cost_per_unit': round(ing.cost_per_unit, 4),
+            'supplier': ing.supplier,
+            'stock_value': round_half_up(val_raw),
+            'status': ing.status,
+            'is_below_target': is_below_target,
+            'shortfall': round(shortfall, 4),
+            'shortfall_cost': round_half_up(shortfall_cost),
+        })
+
+    varieties_data = []
+    available_to_serve = 0
+    pure_veg_count = 0
+    price_sum = 0
+
+    for v in varieties_qs:
+        recipe_list = []
+        cost_raw = 0.0
+        capacities = []
+        for ri in v.recipe_items.all().order_by('display_order', 'id'):
+            ing = ri.ingredient
+            cost_raw += ri.quantity * ing.cost_per_unit
+            if ri.quantity > 0:
+                capacities.append(int(max(0.0, ing.current_stock) // ri.quantity))
+            recipe_list.append({
+                'id': ri.id,
+                'ingredient_id': ing.id,
+                'name': ing.name,
+                'unit': ing.unit,
+                'quantity': round(ri.quantity, 4),
+                'current_stock': round(ing.current_stock, 4),
+            })
+
+        can_make = min(capacities) if capacities else 0
+        if can_make > 0:
+            available_to_serve += 1
+        if v.category == 'Veg':
+            pure_veg_count += 1
+        price_sum += v.selling_price
+
+        recipe_cost = round_half_up(cost_raw, 1)
+        margin = round_half_up(v.selling_price - cost_raw)
+
+        varieties_data.append({
+            'id': v.id,
+            'name': v.name,
+            'category': v.category,
+            'selling_price': v.selling_price,
+            'image_url': v.resolved_image,
+            'can_make': can_make,
+            'recipe_cost': recipe_cost,
+            'margin': margin,
+            'ingredients': recipe_list,
+            'ingredients_summary': ' • '.join(r['name'] for r in recipe_list),
+        })
+
+    avg_selling_price = round_half_up(price_sum / len(varieties_qs)) if varieties_qs else 0
+
+    orders_data = []
+    today_revenue = meta.base_revenue
+    total_active_orders = meta.base_orders
+    frankies_rolled = meta.base_frankies
+    preparing_count = 0
+    sold_by_frankie = defaultdict(int)
+    if meta.base_bestseller_name and meta.base_bestseller_qty > 0:
+        sold_by_frankie[meta.base_bestseller_name] += meta.base_bestseller_qty
+
+    for o in orders_qs:
+        items_list = [
+            {
+                'frankie_id': it.frankie_id,
+                'frankie_name': it.frankie_name,
+                'unit_price': it.unit_price,
+                'quantity': it.quantity,
+                'line_total': it.line_total,
+            }
+            for it in o.items.all()
+        ]
+        items_summary = ', '.join(f'{it["quantity"]}x {it["frankie_name"]}' for it in items_list)
+
+        if o.status != 'Cancelled':
+            today_revenue += o.total
+            total_active_orders += 1
+            for it in items_list:
+                frankies_rolled += it['quantity']
+                sold_by_frankie[it['frankie_name']] += it['quantity']
+        if o.status == 'Preparing':
+            preparing_count += 1
+
+        orders_data.append({
+            'id': o.id,
+            'order_number': o.order_number,
+            'order_type': o.order_type,
+            'customer_note': o.customer_note,
+            'customer_display': o.customer_display_name,
+            'order_date': o.order_date.isoformat() if o.order_date else '',
+            'time_label': o.time_label,
+            'subtotal': o.subtotal,
+            'gst': o.gst,
+            'total': o.total,
+            'status': o.status,
+            'tracker_step': max(1, min(5, o.tracker_step or 1)),
+            'items': items_list,
+            'items_summary': items_summary,
+        })
+
+    bestseller_name = '—'
+    bestseller_qty = 0
+    if sold_by_frankie:
+        bestseller_name, bestseller_qty = max(sold_by_frankie.items(), key=lambda kv: kv[1])
+
+    order_customer_map = {o['order_number']: o['customer_display'] for o in orders_data}
+    logs_data = [
+        {
+            'id': lg.id,
+            'log_type': lg.log_type,
+            'title': lg.title,
+            'description': lg.description,
+            'time_label': lg.time_label,
+            'cost_impact': round_half_up(lg.cost_impact),
+            'order_number': lg.order_number,
+            'customer_label': lg.customer_label or order_customer_map.get(lg.order_number, ''),
+        }
+        for lg in logs_qs
+    ]
+
+    max_existing_num = max((o.order_number for o in orders_qs), default=100)
+    next_order_num = max(meta.next_order_number, max_existing_num + 1)
+
+    payload = {
+        'ingredients': ingredients_data,
+        'varieties': varieties_data,
+        'orders': orders_data,
+        'logs': logs_data,
+        'tracker_steps': Order.TRACKER_STEPS,
+        'stats': {
+            'today_revenue': today_revenue,
+            'total_orders': total_active_orders,
+            'total_order_history': len(orders_data),
+            'frankies_rolled': frankies_rolled,
+            'preparing_count': preparing_count,
+            'low_out_of_stock_count': low_out_count,
+            'bestseller_name': bestseller_name,
+            'bestseller_qty': bestseller_qty,
+            'total_varieties': len(varieties_data),
+            'available_to_serve': available_to_serve,
+            'avg_selling_price': avg_selling_price,
+            'pure_veg_count': pure_veg_count,
+            'total_stock_value': round_half_up(total_stock_val_raw),
+            'below_target_count': below_target_count,
+            'below_target_est_cost': round_half_up(below_target_est_raw),
+            'wastage_loss': round_half_up(meta.wastage_loss),
+            'next_order_number': next_order_num,
+        },
+    }
+    if user is not None and user.is_authenticated:
+        payload['current_user'] = build_user_payload(user)
+    return payload
+
+
+def _parse_iso_date(raw):
+    raw = (raw or '').strip()
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def _fmt_display_date(d):
+    return d.strftime('%d %b %Y').lstrip('0')
+
+
+def build_sales_report_payload(params=None):
+    """Build filtered Frankie Sales Report payload for Today / Weekly / Monthly / Yearly / Individual Date."""
+    _ensure_seeded()
+    params = params or {}
+    today = timezone.localdate()
+
+    raw_date = _parse_iso_date(params.get('date'))
+    raw_start = _parse_iso_date(params.get('start_date'))
+    raw_end = _parse_iso_date(params.get('end_date'))
+    period = (params.get('period') or ('date' if raw_date else 'today')).strip().lower()
+    if period not in ('today', '3days', 'weekly', 'monthly', 'yearly', 'date', 'range', 'all'):
+        period = 'today'
+
+    status_filter = (params.get('status') or 'active').strip().lower()
+    if status_filter not in ('active', 'completed', 'preparing', 'all'):
+        status_filter = 'active'
+
+    search_q = (params.get('q') or '').strip()
+    search_q_lower = search_q.lower()
+
+    start_d = None
+    end_d = None
+    if period == 'date':
+        target_d = raw_date or today
+        start_d = target_d
+        end_d = target_d
+        range_label = f'Date: {_fmt_display_date(target_d)}'
+    elif period == 'range' and (raw_start or raw_end):
+        start_d = raw_start or raw_end
+        end_d = raw_end or raw_start
+        if start_d and end_d and start_d > end_d:
+            start_d, end_d = end_d, start_d
+        range_label = f'Custom ({_fmt_display_date(start_d)} – {_fmt_display_date(end_d)})'
+    elif period == '3days':
+        start_d = today - timedelta(days=2)
+        end_d = today
+        range_label = f'Last 3 Days ({_fmt_display_date(start_d)} – {_fmt_display_date(end_d)})'
+    elif period == 'weekly':
+        start_d = today - timedelta(days=6)
+        end_d = today
+        range_label = f'Weekly ({_fmt_display_date(start_d)} – {_fmt_display_date(end_d)})'
+    elif period == 'monthly':
+        start_d = today - timedelta(days=29)
+        end_d = today
+        range_label = f'Monthly ({_fmt_display_date(start_d)} – {_fmt_display_date(end_d)})'
+    elif period == 'yearly':
+        start_d = today - timedelta(days=364)
+        end_d = today
+        range_label = f'Yearly ({_fmt_display_date(start_d)} – {_fmt_display_date(end_d)})'
+    elif period == 'all':
+        range_label = 'All Dates'
+    else:
+        period = 'today'
+        start_d = today
+        end_d = today
+        range_label = f'Today ({_fmt_display_date(today)})'
+
+    orders_qs = Order.objects.prefetch_related('items').order_by('-order_date', '-order_number')
+    if start_d is not None and end_d is not None:
+        orders_qs = orders_qs.filter(order_date__gte=start_d, order_date__lte=end_d)
+
+    if status_filter == 'active':
+        orders_qs = orders_qs.exclude(status='Cancelled')
+    elif status_filter == 'completed':
+        orders_qs = orders_qs.filter(status='Completed')
+    elif status_filter == 'preparing':
+        orders_qs = orders_qs.filter(status='Preparing')
+
+    rows = []
+    active_order_nums = set()
+    total_qty = 0
+    total_subtotal = 0
+    total_gst = 0
+    total_sale = 0
+    frankie_qty_map = defaultdict(int)
+
+    for o in orders_qs:
+        items = list(o.items.all())
+        if not items:
+            continue
+
+        # Allocate order GST proportionally across line items so SUM(total_sale) == order.total
+        gst_allocs = []
+        if o.status == 'Cancelled':
+            gst_allocs = [0] * len(items)
+        elif len(items) == 1:
+            gst_allocs = [o.gst]
+        elif o.subtotal > 0:
+            running_gst = 0
+            for idx, it in enumerate(items):
+                if idx == len(items) - 1:
+                    gst_allocs.append(o.gst - running_gst)
+                else:
+                    part = round_half_up(o.gst * (it.line_total / o.subtotal))
+                    gst_allocs.append(part)
+                    running_gst += part
+        else:
+            gst_allocs = [0] * len(items)
+
+        cust_name = o.customer_note.strip() or 'Walk-in Customer'
+        order_date_str = o.order_date.isoformat() if o.order_date else ''
+        order_date_disp = _fmt_display_date(o.order_date) if o.order_date else ''
+
+        for it, gst_part in zip(items, gst_allocs):
+            if search_q_lower:
+                haystack = ' '.join([
+                    it.frankie_name or '',
+                    cust_name or '',
+                    o.customer_note or '',
+                    o.order_type or '',
+                    f'#{o.order_number}',
+                    order_date_str,
+                    order_date_disp,
+                ]).lower()
+                if search_q_lower not in haystack:
+                    continue
+
+            is_cancelled = o.status == 'Cancelled'
+            line_sub = 0 if is_cancelled else it.line_total
+            line_total_sale = 0 if is_cancelled else (it.line_total + gst_part)
+
+            rows.append({
+                'order_number': o.order_number,
+                'order_date': order_date_str,
+                'order_date_display': order_date_disp,
+                'time_label': o.time_label,
+                'customer_name': cust_name,
+                'order_type': o.order_type,
+                'frankie_name': it.frankie_name,
+                'quantity': it.quantity,
+                'unit_price': it.unit_price,
+                'line_subtotal': line_sub,
+                'gst_share': gst_part,
+                'total_sale': line_total_sale,
+                'status': o.status,
+            })
+
+            if not is_cancelled:
+                active_order_nums.add(o.order_number)
+                total_qty += it.quantity
+                total_subtotal += line_sub
+                total_gst += gst_part
+                total_sale += line_total_sale
+                frankie_qty_map[it.frankie_name] += it.quantity
+
+    top_frankie = '—'
+    top_frankie_qty = 0
+    if frankie_qty_map:
+        top_frankie, top_frankie_qty = max(frankie_qty_map.items(), key=lambda kv: kv[1])
+
+    order_count = len(active_order_nums)
+    avg_order_value = round_half_up(total_sale / order_count) if order_count else 0
+
+    now_local = timezone.localtime()
+    return {
+        'filters': {
+            'period': period,
+            'date': (raw_date.isoformat() if raw_date else (start_d.isoformat() if period == 'date' and start_d else '')),
+            'start_date': start_d.isoformat() if start_d else '',
+            'end_date': end_d.isoformat() if end_d else '',
+            'today': today.isoformat(),
+            'range_label': range_label,
+            'q': search_q,
+            'status': status_filter,
+        },
+        'rows': rows,
+        'summary': {
+            'row_count': len(rows),
+            'order_count': order_count,
+            'total_quantity': total_qty,
+            'total_subtotal': total_subtotal,
+            'total_gst': total_gst,
+            'total_sale': total_sale,
+            'avg_order_value': avg_order_value,
+            'top_frankie': top_frankie,
+            'top_frankie_qty': top_frankie_qty,
+        },
+        'generated_at': now_local.strftime('%d %b %Y, %I:%M %p').lstrip('0'),
+    }
+
+
+def _parse_json_body(request):
+    try:
+        return json.loads(request.body.decode('utf-8') or '{}')
+    except (ValueError, UnicodeDecodeError):
+        return {}
+
+
+# ==================== AUTHENTICATION VIEWS ====================
+@ensure_csrf_cookie
+@require_GET
+def login_page(request):
+    if is_user_authorized(request.user):
+        return redirect(_safe_next_url(request, request.GET.get('next', '')))
+    return render(
+        request,
+        'pos/login.html',
+        {
+            'firebase_web_config': settings.FIREBASE_WEB_CONFIG,
+            'firebase_configured': is_firebase_web_configured(),
+            'firebase_setup_hint': get_firebase_setup_hint(),
+            'next_url': _safe_next_url(request, request.GET.get('next', '')),
+        },
+    )
+
+
+@ensure_csrf_cookie
+@require_GET
+def signup_page(request):
+    if is_user_authorized(request.user):
+        return redirect('/')
+    return render(
+        request,
+        'pos/signup.html',
+        {
+            'firebase_web_config': settings.FIREBASE_WEB_CONFIG,
+            'firebase_configured': is_firebase_web_configured(),
+            'firebase_setup_hint': get_firebase_setup_hint(),
+            'next_url': '/',
+        },
+    )
+
+
+@require_POST
+def api_auth_session(request):
+    """
+    Exchange a verified Firebase ID token for a Django session.
+
+    Strictly ignores any UID, email, name, or role passed outside the verified token.
+    Verified users (including Google Sign-In) are approved automatically with zero
+    waiting screen; the very first verified user receives Admin role if none exists yet.
+    Admins can still suspend any account by unchecking StaffProfile.is_approved.
+    """
+    data = _parse_json_body(request)
+    id_token = data.get('id_token') or ''
+    next_url = _safe_next_url(request, data.get('next') or '')
+
+    try:
+        decoded = verify_firebase_token(id_token)
+    except FirebaseConfigError as exc:
+        return JsonResponse({'ok': False, 'error': str(exc), 'code': 'firebase_not_configured'}, status=500)
+    except FirebaseTokenError as exc:
+        return JsonResponse({'ok': False, 'error': str(exc), 'code': exc.code}, status=401)
+
+    # Claims come exclusively from the server-verified Firebase ID token
+    firebase_uid = str(decoded['uid']).strip()
+    verified_email = str(decoded.get('email') or '').strip().lower()
+    email_verified = bool(decoded.get('email_verified'))
+    display_name = str(decoded.get('name') or '').strip()[:150]
+    photo_url = str(decoded.get('picture') or '').strip()[:500]
+
+    User = get_user_model()
+    with transaction.atomic():
+        profile = StaffProfile.objects.select_for_update().select_related('user').filter(
+            firebase_uid=firebase_uid
+        ).first()
+
+        if profile is None:
+            has_admin = StaffProfile.objects.filter(
+                role=StaffProfile.ROLE_ADMIN,
+                is_approved=True,
+            ).exists()
+            assigned_role = StaffProfile.ROLE_CASHIER if has_admin else StaffProfile.ROLE_ADMIN
+            username = f'fb_{firebase_uid}'[:150]
+            user, created = User.objects.get_or_create(
+                username=username,
+                defaults={
+                    'email': verified_email,
+                    'first_name': display_name.split(' ', 1)[0][:150] if display_name else '',
+                    'last_name': display_name.split(' ', 1)[1][:150] if ' ' in display_name else '',
+                    'is_active': bool(email_verified),
+                    'is_staff': not has_admin,
+                },
+            )
+            if created:
+                user.set_unusable_password()
+                user.save(update_fields=['password'])
+
+            profile = StaffProfile.objects.create(
+                user=user,
+                firebase_uid=firebase_uid,
+                full_name=display_name,
+                email=verified_email,
+                photo_url=photo_url,
+                role=assigned_role,
+                email_verified=email_verified,
+                is_approved=True,
+            )
+        else:
+            user = profile.user
+            user_changed = []
+            if verified_email and user.email != verified_email:
+                user.email = verified_email
+                user_changed.append('email')
+            if display_name:
+                first = display_name.split(' ', 1)[0][:150]
+                last = display_name.split(' ', 1)[1][:150] if ' ' in display_name else ''
+                if user.first_name != first:
+                    user.first_name = first
+                    user_changed.append('first_name')
+                if user.last_name != last:
+                    user.last_name = last
+                    user_changed.append('last_name')
+            if user_changed:
+                user.save(update_fields=user_changed)
+
+            if verified_email:
+                profile.email = verified_email
+            if display_name:
+                profile.full_name = display_name
+            if photo_url:
+                profile.photo_url = photo_url
+            profile.email_verified = email_verified
+            profile.save()
+
+    # Enforce verified email before logging in
+    if not profile.email_verified and not profile.user.is_superuser:
+        logout(request)
+        return JsonResponse(
+            {
+                'ok': False,
+                'code': 'email_not_verified',
+                'error': 'Please verify your email address from the link sent to your inbox, then sign in.',
+            },
+            status=403,
+        )
+
+    # Allow Admin to suspend a specific user via StaffProfile.is_approved=False
+    if not (profile.is_approved or profile.user.is_superuser) or not profile.user.is_active:
+        logout(request)
+        return JsonResponse(
+            {
+                'ok': False,
+                'code': 'account_disabled',
+                'error': 'Your staff access has been disabled by an Admin.',
+            },
+            status=403,
+        )
+
+    # Create normal Django session
+    login(request, profile.user, backend='django.contrib.auth.backends.ModelBackend')
+    return JsonResponse(
+        {
+            'ok': True,
+            'user': build_user_payload(profile.user),
+            'redirect_url': next_url,
+        }
+    )
+
+
+@require_POST
+def api_auth_logout(request):
+    logout(request)
+    return JsonResponse({'ok': True, 'redirect_url': '/login/'})
+
+
+# ==================== PROTECTED POS VIEWS ====================
+@ensure_csrf_cookie
+@pos_login_required(api=False)
+def index(request):
+    state = build_state_payload(user=request.user)
+    return render(
+        request,
+        'pos/index.html',
+        {
+            'initial_state': state,
+            'initial_sales_report': build_sales_report_payload({'period': 'today'}),
+            'initial_tracker_order': None,
+            'current_user': build_user_payload(request.user),
+            'is_admin': is_user_admin(request.user),
+            'firebase_web_config': settings.FIREBASE_WEB_CONFIG,
+            'firebase_configured': is_firebase_web_configured(),
+        },
+    )
+
+
+@ensure_csrf_cookie
+@require_GET
+@pos_login_required(api=False)
+def order_tracker(request, order_number):
+    """Deep-link directly into the Live Order Tracker for a specific order."""
+    state = build_state_payload(user=request.user)
+    get_object_or_404(Order, order_number=order_number)
+    return render(
+        request,
+        'pos/index.html',
+        {
+            'initial_state': state,
+            'initial_sales_report': build_sales_report_payload({'period': 'today'}),
+            'initial_tracker_order': order_number,
+            'current_user': build_user_payload(request.user),
+            'is_admin': is_user_admin(request.user),
+            'firebase_web_config': settings.FIREBASE_WEB_CONFIG,
+            'firebase_configured': is_firebase_web_configured(),
+        },
+    )
+
+
+@require_GET
+@pos_login_required(api=True)
+def api_state(request):
+    return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
+
+
+@require_POST
+@pos_login_required(api=True)
+def api_place_order(request):
+    data = _parse_json_body(request)
+    items = data.get('items') or []
+    order_type = (data.get('order_type') or 'Takeaway / Parcel').strip()
+    customer_note = (data.get('customer_note') or '').strip()
+
+    if not items:
+        return JsonResponse({'ok': False, 'error': 'Your order tray is empty.'}, status=400)
+
+    with transaction.atomic():
+        meta = _get_or_create_meta(for_update=True)
+        max_order = Order.objects.order_by('-order_number').values_list('order_number', flat=True).first() or 100
+        order_num = max(meta.next_order_number, max_order + 1)
+
+        required_by_id = {}
+        ordered_ingredients = []
+        order_lines = []
+        subtotal = 0
+
+        for entry in items:
+            vid = entry.get('variety_id')
+            qty = int(entry.get('quantity') or 0)
+            if qty <= 0:
+                continue
+            variety = get_object_or_404(FrankieVariety.objects.prefetch_related('recipe_items__ingredient'), pk=vid)
+            line_total = variety.selling_price * qty
+            subtotal += line_total
+            order_lines.append((variety, qty, line_total))
+
+            for ri in variety.recipe_items.all().order_by('display_order', 'id'):
+                ing = ri.ingredient
+                needed = ri.quantity * qty
+                iid = str(ing.id)
+                if iid not in required_by_id:
+                    required_by_id[iid] = 0.0
+                    ordered_ingredients.append(ing)
+                required_by_id[iid] += needed
+
+        if not order_lines:
+            return JsonResponse({'ok': False, 'error': 'No valid items in order.'}, status=400)
+
+        ing_map = {
+            str(ing.id): ing
+            for ing in Ingredient.objects.select_for_update().filter(id__in=[int(k) for k in required_by_id.keys()])
+        }
+        insufficient = []
+        for iid, needed in required_by_id.items():
+            ing = ing_map[iid]
+            if ing.current_stock + 1e-9 < needed:
+                insufficient.append(
+                    f'{ing.name} (need {format_num(needed)}{ing.unit}, have {format_num(ing.current_stock)}{ing.unit})'
+                )
+
+        if insufficient:
+            return JsonResponse(
+                {'ok': False, 'error': 'Insufficient stock for: ' + '; '.join(insufficient)},
+                status=400,
+            )
+
+        deducted_pairs = []
+        for ing_ref in ordered_ingredients:
+            iid = str(ing_ref.id)
+            needed = required_by_id[iid]
+            ing = ing_map[iid]
+            ing.current_stock = max(0.0, round(ing.current_stock - needed, 4))
+            ing.save(update_fields=['current_stock'])
+            deducted_pairs.append((ing, needed))
+
+        gst = round_half_up(subtotal * 0.05)
+        total = subtotal + gst
+        time_lbl = _now_time_label()
+
+        order = Order.objects.create(
+            order_number=order_num,
+            order_type=order_type,
+            customer_note=customer_note,
+            order_date=timezone.localdate(),
+            time_label=time_lbl,
+            subtotal=subtotal,
+            gst=gst,
+            total=total,
+            status='Preparing',
+            tracker_step=1,
+            deducted_payload=required_by_id,
+        )
+
+        for variety, qty, line_total in order_lines:
+            OrderItem.objects.create(
+                order=order,
+                frankie=variety,
+                frankie_name=variety.name,
+                unit_price=variety.selling_price,
+                quantity=qty,
+                line_total=line_total,
+            )
+
+        desc = build_deduction_text(deducted_pairs, 'Deducted') if deducted_pairs else 'No BOM ingredients mapped'
+
+        StockLog.objects.create(
+            log_type='Order',
+            title=f'Order #{order_num} Placed',
+            description=desc,
+            time_label=time_lbl,
+            order_number=order_num,
+            customer_label=order.customer_display_name,
+        )
+
+        meta.next_order_number = order_num + 1
+        meta.save(update_fields=['next_order_number'])
+
+    state = build_state_payload(user=request.user)
+    placed_order = next((o for o in state['orders'] if o['order_number'] == order_num), None)
+    return JsonResponse({'ok': True, 'order': placed_order, 'state': state})
+
+
+@require_POST
+@pos_login_required(api=True)
+def api_mark_order_ready(request, order_number):
+    order = get_object_or_404(Order, order_number=order_number)
+    if order.status == 'Preparing':
+        order.status = 'Completed'
+        order.tracker_step = 5
+        order.save(update_fields=['status', 'tracker_step'])
+    return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
+
+
+@require_POST
+@pos_admin_required
+def api_cancel_order(request, order_number):
+    with transaction.atomic():
+        order = get_object_or_404(Order.objects.select_for_update(), order_number=order_number)
+        if order.status == 'Cancelled':
+            return JsonResponse({'ok': False, 'error': f'Order #{order_number} is already cancelled.'}, status=400)
+
+        payload = order.deducted_payload or {}
+        restored_pairs = []
+        if payload:
+            ing_ids = [int(k) for k in payload.keys()]
+            ing_map = {str(ing.id): ing for ing in Ingredient.objects.select_for_update().filter(id__in=ing_ids)}
+            for iid, amt in payload.items():
+                ing = ing_map.get(iid)
+                if ing and amt > 0:
+                    ing.current_stock = round(ing.current_stock + float(amt), 4)
+                    ing.save(update_fields=['current_stock'])
+                    restored_pairs.append((ing, float(amt)))
+
+        order.status = 'Cancelled'
+        order.save(update_fields=['status'])
+
+        desc = (
+            build_deduction_text(restored_pairs, 'Restored')
+            if restored_pairs
+            else f'Cancelled Order #{order_number} (no stock items to restore)'
+        )
+        StockLog.objects.create(
+            log_type='Restock',
+            title=f'Order #{order_number} Cancelled & Refunded',
+            description=desc,
+            time_label=_now_time_label(),
+            order_number=order_number,
+            customer_label=order.customer_display_name,
+        )
+
+    return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
+
+
+@require_POST
+@pos_login_required(api=True)
+def api_update_tracker_step(request, order_number):
+    order = get_object_or_404(Order, order_number=order_number)
+    data = _parse_json_body(request)
+
+    if order.status == 'Cancelled':
+        return JsonResponse({'ok': False, 'error': 'Cannot update steps of a cancelled order.'}, status=400)
+
+    updated_fields = []
+    if 'customer_note' in data:
+        order.customer_note = str(data.get('customer_note') or '').strip()
+        updated_fields.append('customer_note')
+
+    if 'tracker_step' in data:
+        try:
+            step = int(data.get('tracker_step'))
+        except (TypeError, ValueError):
+            return JsonResponse({'ok': False, 'error': 'Invalid tracker step.'}, status=400)
+        if step < 1 or step > 5:
+            return JsonResponse({'ok': False, 'error': 'Tracker step must be between 1 and 5.'}, status=400)
+        order.tracker_step = step
+        order.status = 'Completed' if step == 5 else 'Preparing'
+        updated_fields.extend(['tracker_step', 'status'])
+
+    if updated_fields:
+        order.save(update_fields=list(dict.fromkeys(updated_fields)))
+
+    state = build_state_payload(user=request.user)
+    updated_order = next((o for o in state['orders'] if o['order_number'] == order.order_number), None)
+    return JsonResponse({'ok': True, 'order': updated_order, 'state': state})
+
+
+@require_GET
+@pos_login_required(api=True)
+def api_sales_report(request):
+    report = build_sales_report_payload(request.GET)
+    return JsonResponse({'ok': True, 'report': report})
+
+
+@require_GET
+@pos_login_required(api=True)
+def api_export_sales_report_excel(request):
+    report = build_sales_report_payload(request.GET)
+    xlsx_bytes = build_sales_report_xlsx(report)
+    period = report['filters'].get('period') or 'report'
+    date_tag = report['filters'].get('date') or timezone.localdate().isoformat()
+    filename = f'frankie-station-sales-{period}-{date_tag}.xlsx'
+    response = HttpResponse(
+        xlsx_bytes,
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response
+
+
+@require_GET
+@pos_admin_required
+def api_export_orders_csv(request):
+    _ensure_seeded()
+    response = HttpResponse(content_type='text/csv')
+    response['Content-Disposition'] = 'attachment; filename="frankie-station-orders.csv"'
+
+    writer = csv.writer(response)
+    writer.writerow(
+        ['Order #', 'Time', 'Order Type', 'Customer / Note', 'Items', 'Subtotal (INR)', 'GST 5% (INR)', 'Total (INR)', 'Status']
+    )
+
+    for o in Order.objects.prefetch_related('items').order_by('-order_number'):
+        items_str = ', '.join(f'{it.quantity}x {it.frankie_name}' for it in o.items.all())
+        writer.writerow([
+            f'#{o.order_number}',
+            o.time_label,
+            o.order_type,
+            o.customer_note or o.order_type,
+            items_str,
+            o.subtotal,
+            o.gst,
+            o.total,
+            o.status,
+        ])
+    return response
+
+
+@require_POST
+@pos_admin_required
+def api_save_variety(request):
+    variety_id = request.POST.get('id') or ''
+    name = (request.POST.get('name') or '').strip()
+    category = (request.POST.get('category') or 'Veg').strip()
+    price_raw = request.POST.get('selling_price') or '110'
+    image_url = (request.POST.get('image_url') or '').strip()
+    clear_image = request.POST.get('clear_image') == 'true'
+    ingredients_raw = request.POST.get('ingredient_ids') or '[]'
+
+    if not name:
+        return JsonResponse({'ok': False, 'error': 'Frankie name is required.'}, status=400)
+
+    try:
+        selling_price = max(1, int(float(price_raw)))
+    except ValueError:
+        return JsonResponse({'ok': False, 'error': 'Invalid selling price.'}, status=400)
+
+    try:
+        selected_ids = [int(x) for x in json.loads(ingredients_raw)]
+    except (ValueError, TypeError):
+        selected_ids = []
+
+    with transaction.atomic():
+        if variety_id:
+            variety = get_object_or_404(FrankieVariety, pk=int(variety_id))
+            variety.name = name
+            variety.category = category
+            variety.selling_price = selling_price
+        else:
+            max_order = FrankieVariety.objects.order_by('-display_order').values_list('display_order', flat=True).first() or 0
+            variety = FrankieVariety(
+                name=name,
+                category=category,
+                selling_price=selling_price,
+                display_order=max_order + 1,
+            )
+
+        uploaded_file = request.FILES.get('image_file')
+        if clear_image:
+            variety.image_url = ''
+            variety.image_file = None
+        if uploaded_file:
+            variety.image_file = uploaded_file
+            variety.image_url = ''
+        elif image_url:
+            variety.image_url = image_url
+            variety.image_file = None
+
+        variety.save()
+
+        existing_qty = {ri.ingredient_id: ri.quantity for ri in variety.recipe_items.all()}
+        variety.recipe_items.all().delete()
+        valid_ings = Ingredient.objects.in_bulk(selected_ids)
+        for idx, iid in enumerate(selected_ids, start=1):
+            ing = valid_ings.get(iid)
+            if not ing:
+                continue
+            default_qty = existing_qty.get(iid, 1.0)
+            RecipeItem.objects.create(
+                frankie=variety,
+                ingredient=ing,
+                quantity=default_qty,
+                display_order=idx,
+            )
+
+    return JsonResponse({'ok': True, 'variety_id': variety.id, 'state': build_state_payload(user=request.user)})
+
+
+@require_POST
+@pos_admin_required
+def api_delete_variety(request, variety_id):
+    variety = get_object_or_404(FrankieVariety, pk=variety_id)
+    variety.delete()
+    return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
+
+
+@require_POST
+@pos_admin_required
+def api_update_recipe_item(request, frankie_id):
+    data = _parse_json_body(request)
+    ingredient_id = data.get('ingredient_id')
+    qty_raw = data.get('quantity')
+
+    variety = get_object_or_404(FrankieVariety, pk=frankie_id)
+    ingredient = get_object_or_404(Ingredient, pk=ingredient_id)
+    try:
+        qty = float(qty_raw)
+    except (TypeError, ValueError):
+        return JsonResponse({'ok': False, 'error': 'Quantity must be a valid number.'}, status=400)
+
+    if qty <= 0:
+        return JsonResponse({'ok': False, 'error': 'Quantity must be greater than zero.'}, status=400)
+
+    ri = RecipeItem.objects.filter(frankie=variety, ingredient=ingredient).first()
+    if ri:
+        ri.quantity = round(qty, 4)
+        ri.save(update_fields=['quantity'])
+    else:
+        max_ord = variety.recipe_items.order_by('-display_order').values_list('display_order', flat=True).first() or 0
+        RecipeItem.objects.create(
+            frankie=variety,
+            ingredient=ingredient,
+            quantity=round(qty, 4),
+            display_order=max_ord + 1,
+        )
+
+    return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
+
+
+@require_POST
+@pos_admin_required
+def api_remove_recipe_item(request, frankie_id):
+    data = _parse_json_body(request)
+    ingredient_id = data.get('ingredient_id')
+    variety = get_object_or_404(FrankieVariety, pk=frankie_id)
+    RecipeItem.objects.filter(frankie=variety, ingredient_id=ingredient_id).delete()
+    return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
+
+
+@require_POST
+@pos_admin_required
+def api_create_ingredient(request):
+    data = _parse_json_body(request)
+    name = (data.get('name') or '').strip()
+    category = (data.get('category') or 'Roti').strip()
+    unit = (data.get('unit') or 'pcs').strip()
+    supplier = (data.get('supplier') or 'Local Supplier').strip()
+
+    if not name:
+        return JsonResponse({'ok': False, 'error': 'Ingredient name is required.'}, status=400)
+
+    try:
+        current_stock = max(0.0, float(data.get('current_stock') or 0))
+        target_stock = max(1.0, float(data.get('target_stock') or 100))
+        min_alert = max(0.0, float(data.get('min_alert') or 10))
+        cost_per_unit = max(0.0, float(data.get('cost_per_unit') or 0))
+    except (TypeError, ValueError):
+        return JsonResponse({'ok': False, 'error': 'Invalid numeric stock values.'}, status=400)
+
+    with transaction.atomic():
+        max_ord = Ingredient.objects.order_by('-display_order').values_list('display_order', flat=True).first() or 0
+        ing = Ingredient.objects.create(
+            name=name,
+            category=category,
+            unit=unit,
+            current_stock=round(current_stock, 4),
+            target_stock=round(target_stock, 4),
+            min_alert=round(min_alert, 4),
+            cost_per_unit=round(cost_per_unit, 4),
+            supplier=supplier,
+            display_order=max_ord + 1,
+        )
+        StockLog.objects.create(
+            log_type='Restock',
+            title=f'Added New Ingredient: {ing.name}',
+            description=f'Initial stock {format_num(ing.current_stock)}{ing.unit} from {ing.supplier or "Supplier"}',
+            time_label=_now_time_label(),
+        )
+
+    return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
+
+
+@require_POST
+@pos_admin_required
+def api_adjust_ingredient(request, ingredient_id):
+    data = _parse_json_body(request)
+    action = data.get('action')
+    note = (data.get('note') or '').strip()
+
+    try:
+        qty = float(data.get('quantity') or 0)
+    except (TypeError, ValueError):
+        return JsonResponse({'ok': False, 'error': 'Invalid quantity.'}, status=400)
+
+    with transaction.atomic():
+        ing = get_object_or_404(Ingredient.objects.select_for_update(), pk=ingredient_id)
+        meta = _get_or_create_meta(for_update=True)
+        time_lbl = _now_time_label()
+
+        if action == 'add':
+            if qty <= 0:
+                return JsonResponse({'ok': False, 'error': 'Restock quantity must be positive.'}, status=400)
+            ing.current_stock = round(ing.current_stock + qty, 4)
+            ing.save(update_fields=['current_stock'])
+            StockLog.objects.create(
+                log_type='Restock',
+                title=f'Restocked {ing.name}',
+                description=f'Added {format_num(qty)}{ing.unit} ({note or ing.supplier or "Vendor Delivery"})',
+                time_label=time_lbl,
+            )
+        elif action == 'waste':
+            if qty <= 0:
+                return JsonResponse({'ok': False, 'error': 'Waste quantity must be positive.'}, status=400)
+            actual_waste = min(qty, ing.current_stock)
+            loss_val = actual_waste * ing.cost_per_unit
+            ing.current_stock = max(0.0, round(ing.current_stock - actual_waste, 4))
+            ing.save(update_fields=['current_stock'])
+            meta.wastage_loss = round(meta.wastage_loss + loss_val, 4)
+            meta.save(update_fields=['wastage_loss'])
+            StockLog.objects.create(
+                log_type='Waste',
+                title=f'Wastage Logged: {ing.name}',
+                description=f'Deducted {format_num(actual_waste)}{ing.unit} ({note or "Prep / Spoilage"}) • Loss ₹{round_half_up(loss_val)}',
+                time_label=time_lbl,
+                cost_impact=loss_val,
+            )
+        elif action == 'count':
+            if qty < 0:
+                return JsonResponse({'ok': False, 'error': 'Physical count cannot be negative.'}, status=400)
+            diff = qty - ing.current_stock
+            loss_val = max(0.0, -diff) * ing.cost_per_unit
+            ing.current_stock = round(qty, 4)
+            ing.save(update_fields=['current_stock'])
+            if loss_val > 0:
+                meta.wastage_loss = round(meta.wastage_loss + loss_val, 4)
+                meta.save(update_fields=['wastage_loss'])
+            sign = '+' if diff > 0 else ''
+            StockLog.objects.create(
+                log_type='Count',
+                title=f'Shelf Count Reconciled: {ing.name}',
+                description=(
+                    f'Updated count to {format_num(qty)}{ing.unit} (Variance: {sign}{format_num(diff)}{ing.unit})'
+                    + (f' • {note}' if note else '')
+                ),
+                time_label=time_lbl,
+                cost_impact=loss_val,
+            )
+        else:
+            return JsonResponse({'ok': False, 'error': 'Unsupported stock action.'}, status=400)
+
+    return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
+
+
+@require_POST
+@pos_admin_required
+def api_restock_all_below_target(request):
+    with transaction.atomic():
+        items = list(Ingredient.objects.select_for_update().all())
+        restocked = []
+        for ing in items:
+            if ing.current_stock < ing.target_stock:
+                added = ing.target_stock - ing.current_stock
+                ing.current_stock = ing.target_stock
+                ing.save(update_fields=['current_stock'])
+                restocked.append((ing, added))
+        if restocked:
+            StockLog.objects.create(
+                log_type='Restock',
+                title='Bulk Vendor Restock Completed',
+                description=build_deduction_text(restocked, 'Restocked'),
+                time_label=_now_time_label(),
+            )
+    return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
+
+
+@require_POST
+@pos_admin_required
+def api_reset_demo(request):
+    seed_demo_data(force=True)
+    return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})

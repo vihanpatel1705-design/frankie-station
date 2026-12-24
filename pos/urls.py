@@ -1,0 +1,35 @@
+from django.urls import path
+
+from . import views
+
+urlpatterns = [
+    # Authentication pages & session endpoints
+    path('login/', views.login_page, name='login'),
+    path('signup/', views.signup_page, name='signup'),
+    path('api/auth/session/', views.api_auth_session, name='api_auth_session'),
+    path('api/auth/logout/', views.api_auth_logout, name='api_auth_logout'),
+
+    # Protected pages
+    path('', views.index, name='pos_index'),
+    path('orders/<int:order_number>/track/', views.order_tracker, name='order_tracker'),
+
+    # Protected APIs (Cashier + Admin)
+    path('api/state/', views.api_state, name='api_state'),
+    path('api/orders/place/', views.api_place_order, name='api_place_order'),
+    path('api/orders/<int:order_number>/ready/', views.api_mark_order_ready, name='api_mark_order_ready'),
+    path('api/orders/<int:order_number>/tracker/', views.api_update_tracker_step, name='api_update_tracker_step'),
+    path('api/reports/sales/', views.api_sales_report, name='api_sales_report'),
+    path('api/reports/sales/export/', views.api_export_sales_report_excel, name='api_export_sales_report_excel'),
+
+    # Admin-only APIs
+    path('api/orders/<int:order_number>/cancel/', views.api_cancel_order, name='api_cancel_order'),
+    path('api/orders/export/', views.api_export_orders_csv, name='api_export_orders_csv'),
+    path('api/varieties/save/', views.api_save_variety, name='api_save_variety'),
+    path('api/varieties/<int:variety_id>/delete/', views.api_delete_variety, name='api_delete_variety'),
+    path('api/recipes/<int:frankie_id>/update-item/', views.api_update_recipe_item, name='api_update_recipe_item'),
+    path('api/recipes/<int:frankie_id>/remove-item/', views.api_remove_recipe_item, name='api_remove_recipe_item'),
+    path('api/ingredients/create/', views.api_create_ingredient, name='api_create_ingredient'),
+    path('api/ingredients/<int:ingredient_id>/adjust/', views.api_adjust_ingredient, name='api_adjust_ingredient'),
+    path('api/ingredients/restock-all/', views.api_restock_all_below_target, name='api_restock_all_below_target'),
+    path('api/demo/reset/', views.api_reset_demo, name='api_reset_demo'),
+]

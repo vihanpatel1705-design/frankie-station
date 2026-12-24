@@ -1,0 +1,1049 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Frankie Station POS &amp; Stock Manager</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}" />
+</head>
+<body class="{% if not is_admin %}role-cashier{% endif %}">
+  <div class="app-shell">
+    <!-- Persistent Left Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand-header">
+          <div class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2c.5 3.2-1.5 5.2-3 7-1.2 1.5-2 3-2 4.8A5 5 0 0 0 12 19a5 5 0 0 0 5-5.2c0-2.5-1.5-4.3-2.5-5.8-.5 1.3-1.4 2-2.2 2.2.4-2.1.3-4.8-.3-8.2Z" fill="currentColor" stroke="none"/>
+              <path d="M12 19a2.5 2.5 0 0 1-2.5-2.5c0-1.4 1-2.4 2.5-3.8 1.5 1.4 2.5 2.4 2.5 3.8A2.5 2.5 0 0 1 12 19Z" fill="#EA580C" stroke="none"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <div class="brand-title">Frankie Station</div>
+            <div class="brand-subtitle">POS &amp; Stock Manager</div>
+          </div>
+        </div>
+
+        <nav class="nav-list" aria-label="Primary Navigation">
+          <button type="button" class="nav-item active" data-tab="pos">
+            <span class="nav-item-left">
+              <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/>
+                <path d="M8 7h8M8 11h8M8 15h5"/>
+              </svg>
+              <span>POS &amp; Orders</span>
+            </span>
+            <span class="nav-badge" id="nav-preparing-badge">1</span>
+          </button>
+
+          <button type="button" class="nav-item" data-tab="dashboard">
+            <span class="nav-item-left">
+              <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="7" height="9" rx="1.5"/>
+                <rect x="14" y="3" width="7" height="5" rx="1.5"/>
+                <rect x="14" y="12" width="7" height="9" rx="1.5"/>
+                <rect x="3" y="16" width="7" height="5" rx="1.5"/>
+              </svg>
+              <span>Dashboard</span>
+            </span>
+          </button>
+
+          <button type="button" class="nav-item" data-tab="varieties" data-admin-only="1">
+            <span class="nav-item-left">
+              <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="3" width="16" height="18" rx="2"/>
+                <path d="M8 8h8M8 12h8M8 16h5"/>
+              </svg>
+              <span>Frankie Varieties</span>
+            </span>
+          </button>
+
+          <button type="button" class="nav-item" data-tab="inventory" data-admin-only="1">
+            <span class="nav-item-left">
+              <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+                <path d="m3.3 7 8.7 5 8.7-5"/>
+                <path d="M12 22V12"/>
+              </svg>
+              <span>Stock Inventory</span>
+            </span>
+          </button>
+
+          <button type="button" class="nav-item" data-tab="bom" data-admin-only="1">
+            <span class="nav-item-left">
+              <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="4" y1="21" x2="4" y2="14"/>
+                <line x1="4" y1="10" x2="4" y2="3"/>
+                <line x1="12" y1="21" x2="12" y2="12"/>
+                <line x1="12" y1="8" x2="12" y2="3"/>
+                <line x1="20" y1="21" x2="20" y2="16"/>
+                <line x1="20" y1="12" x2="20" y2="3"/>
+                <line x1="2" y1="14" x2="6" y2="14"/>
+                <line x1="10" y1="8" x2="14" y2="8"/>
+                <line x1="18" y1="16" x2="22" y2="16"/>
+              </svg>
+              <span>Frankie Recipes (BOM)</span>
+            </span>
+          </button>
+
+          <button type="button" class="nav-item" data-tab="logs">
+            <span class="nav-item-left">
+              <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"/>
+                <polyline points="12 7 12 12 15.5 14"/>
+              </svg>
+              <span>Order History &amp; Logs</span>
+            </span>
+          </button>
+
+          <button type="button" class="nav-item" data-tab="report">
+            <span class="nav-item-left">
+              <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/>
+                <polyline points="14 2 14 8 20 8"/>
+                <line x1="8" y1="13" x2="16" y2="13"/>
+                <line x1="8" y1="17" x2="16" y2="17"/>
+                <line x1="10" y1="9" x2="8" y2="9"/>
+              </svg>
+              <span>Sales Report</span>
+            </span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidebar-bottom">
+        <div class="auto-deduct-box">
+          <div class="auto-deduct-title">
+            <span class="bolt-ico">⚡</span>
+            <span>Auto-Stock Deduction</span>
+          </div>
+          <p class="auto-deduct-copy">
+            Every completed Frankie order automatically subtracts ingredients from your live stock.
+          </p>
+        </div>
+
+        <div class="sidebar-user-card" id="sidebar-user-card">
+          <div class="sidebar-user-top">
+            <div class="sidebar-user-avatar" id="sidebar-user-avatar">{{ current_user.name|slice:":1"|upper }}</div>
+            <div class="sidebar-user-meta">
+              <div class="sidebar-user-name" id="sidebar-user-name">{{ current_user.name }}</div>
+              <span class="role-pill {% if current_user.is_admin %}role-pill-admin{% else %}role-pill-cashier{% endif %}" id="sidebar-user-role">
+                {{ current_user.role_label }}
+              </span>
+            </div>
+          </div>
+          <button type="button" class="btn-logout" id="btn-logout">
+            <svg class="btn-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+              <polyline points="16 17 21 12 16 7"/>
+              <line x1="21" y1="12" x2="9" y2="12"/>
+            </svg>
+            <span>Logout</span>
+          </button>
+        </div>
+
+        <button type="button" class="btn-reset-demo" id="btn-reset-demo" data-admin-only="1">
+          <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+            <path d="M3 3v5h5"/>
+          </svg>
+          <span>Reset Demo Data</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="main-content">
+      <!-- TAB 1: POS & Orders -->
+      <section class="tab-view active" id="view-pos">
+        <div class="pos-layout">
+          <div class="pos-left">
+            <!-- Header Banner Card -->
+            <div class="pos-banner-card">
+              <div class="eyebrow-row">
+                <span class="eyebrow-flame">🔥</span>
+                <span class="eyebrow-text">LIVE COUNTER BILLING</span>
+              </div>
+              <h1 class="page-title">Create New Order</h1>
+              <p class="page-subtitle">Tap a Frankie to add to order. Stock availability is checked live.</p>
+
+              <div class="pos-search-block">
+                <div class="search-wrap pos-search-wrap">
+                  <svg class="search-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="8"/>
+                    <path d="m21 21-4.3-4.3"/>
+                  </svg>
+                  <input type="text" id="pos-search" class="search-input" placeholder="Search Frankie..." />
+                </div>
+
+                <div class="pill-group pos-pills" id="pos-category-pills">
+                  <button type="button" class="filter-pill active" data-cat="All">All</button>
+                  <button type="button" class="filter-pill" data-cat="Veg">Veg</button>
+                  <button type="button" class="filter-pill" data-cat="Paneer &amp; Cheese">Paneer &amp; Cheese</button>
+                  <button type="button" class="filter-pill" data-cat="Special">Special</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Status Info Pills -->
+            <div class="status-pills-row">
+              <div class="status-chip">
+                <span class="dot-emerald"></span>
+                <span id="pos-veg-count">3 Pure Veg Frankies</span>
+              </div>
+              <div class="status-chip">
+                <span class="chip-bolt">⚡</span>
+                <span>Auto-Stock Deduction Active</span>
+              </div>
+              <div class="status-chip">
+                <svg class="chip-cash-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="6" width="20" height="12" rx="2"/>
+                  <circle cx="12" cy="12" r="2"/>
+                  <path d="M6 12h.01M18 12h.01"/>
+                </svg>
+                <span>Today's Sales: <strong id="pos-today-sales">₹4754</strong></span>
+              </div>
+            </div>
+
+            <!-- Menu Table Card -->
+            <div class="card table-card">
+              <div class="table-scroll">
+                <table class="data-table pos-table">
+                  <thead>
+                    <tr>
+                      <th>FRANKIE NAME &amp; INGREDIENTS</th>
+                      <th>CATEGORY</th>
+                      <th>CAN MAKE</th>
+                      <th>PRICE</th>
+                      <th class="text-right">ACTION</th>
+                    </tr>
+                  </thead>
+                  <tbody id="pos-menu-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Kitchen Queue Card -->
+            <div class="card kitchen-card">
+              <div class="kitchen-header">
+                <div class="kitchen-header-left">
+                  <span class="dot-amber"></span>
+                  <span class="kitchen-title">Kitchen Queue (Preparing)</span>
+                  <span class="badge-amber" id="kitchen-active-badge">1 active</span>
+                </div>
+                <span class="kitchen-hint">Mark ready once handed over</span>
+              </div>
+              <div class="kitchen-list" id="kitchen-queue-list"></div>
+            </div>
+          </div>
+
+          <!-- Right Sticky Order Tray -->
+          <aside class="pos-tray-wrap">
+            <div class="tray-card">
+              <div class="tray-header">
+                <div class="tray-header-left">
+                  <span class="tray-order-badge" id="tray-order-badge">Order #114</span>
+                  <span class="tray-time" id="tray-time">10:00 am</span>
+                </div>
+                <button type="button" class="btn-clear-tray" id="btn-clear-tray">
+                  <svg class="btn-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 6h18"/>
+                    <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/>
+                    <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
+                    <line x1="10" y1="11" x2="10" y2="17"/>
+                    <line x1="14" y1="11" x2="14" y2="17"/>
+                  </svg>
+                  <span>Clear</span>
+                </button>
+              </div>
+
+              <div class="tray-body">
+                <div class="order-type-toggle">
+                  <button type="button" class="order-type-btn active" data-type="Takeaway / Parcel">
+                    <svg class="btn-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/>
+                      <path d="M3 6h18"/>
+                      <path d="M16 10a4 4 0 0 1-8 0"/>
+                    </svg>
+                    <span>Takeaway / Parcel</span>
+                  </button>
+                  <button type="button" class="order-type-btn" data-type="Dine-In / Stall">
+                    <svg class="btn-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/>
+                      <path d="M7 2v20"/>
+                      <path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>
+                    </svg>
+                    <span>Dine-In / Stall</span>
+                  </button>
+                </div>
+
+                <input
+                  type="text"
+                  id="tray-customer-note"
+                  class="tray-note-input"
+                  placeholder="Customer Name or Token Note (Optional)"
+                />
+
+                <div class="tray-items-container" id="tray-items-container"></div>
+              </div>
+
+              <div class="tray-footer">
+                <div class="tray-summary-row">
+                  <span>Subtotal</span>
+                  <span id="tray-subtotal">₹0</span>
+                </div>
+                <div class="tray-summary-row">
+                  <span>GST (5%)</span>
+                  <span id="tray-gst">₹0</span>
+                </div>
+                <div class="tray-divider"></div>
+                <div class="tray-total-row">
+                  <span>Total Payable</span>
+                  <span id="tray-total">₹0</span>
+                </div>
+                <button type="button" class="btn-place-order" id="btn-place-order" disabled>
+                  Place Order &amp; Deduct Stock
+                </button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- TAB 2: Dashboard -->
+      <section class="tab-view" id="view-dashboard">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Station Overview</h1>
+            <p class="page-subtitle">Real-time sales performance and kitchen stock health.</p>
+          </div>
+          <button type="button" class="btn-primary" id="btn-dash-new-order">+ New POS Order</button>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card kpi-green">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">TODAY'S REVENUE</div>
+                <div class="kpi-value" id="dash-revenue">₹4754</div>
+                <div class="kpi-sub text-emerald">
+                  <svg class="inline-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/>
+                    <polyline points="16 7 22 7 22 13"/>
+                  </svg>
+                  <span>Live stall sales</span>
+                </div>
+              </div>
+              <div class="kpi-icon-box icon-mint">₹</div>
+            </div>
+          </div>
+
+          <div class="kpi-card kpi-orange">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">TOTAL ORDERS</div>
+                <div class="kpi-value" id="dash-orders">12</div>
+                <div class="kpi-sub text-muted" id="dash-frankies-rolled">38 Frankies rolled today</div>
+              </div>
+              <div class="kpi-icon-box icon-peach">
+                <svg class="kpi-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/>
+                  <line x1="4" y1="22" x2="4" y2="15"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="kpi-card kpi-rose">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">LOW / OUT OF STOCK</div>
+                <div class="kpi-value" id="dash-low-count">0</div>
+                <div class="kpi-sub text-rose">Ingredients need restocking</div>
+              </div>
+              <div class="kpi-icon-box icon-amber">
+                <svg class="kpi-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/>
+                  <line x1="12" y1="9" x2="12" y2="13"/>
+                  <line x1="12" y1="17" x2="12.01" y2="17"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="kpi-card kpi-amber">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">BESTSELLER FRANKIE</div>
+                <div class="kpi-value kpi-value-sm" id="dash-bestseller-name">Franki Station Special</div>
+                <div class="kpi-sub text-muted" id="dash-bestseller-qty">13 sold today</div>
+              </div>
+              <div class="kpi-icon-box icon-amber">
+                <svg class="kpi-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="8" r="6"/>
+                  <path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="dash-bottom-grid">
+          <div class="card panel-card">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Stock Health &amp; Restock Alerts</h2>
+                <p class="panel-subtitle">Ingredients running below minimum threshold</p>
+              </div>
+              <button type="button" class="link-orange" id="btn-dash-manage-stock" data-admin-only="1">Manage All →</button>
+            </div>
+            <div id="dash-stock-health-body"></div>
+          </div>
+
+          <div class="card panel-card">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Live Frankie Capacity</h2>
+                <p class="panel-subtitle">Max Frankies you can make with current raw stock</p>
+              </div>
+              <button type="button" class="link-orange" id="btn-dash-edit-recipes" data-admin-only="1">Edit Recipes →</button>
+            </div>
+            <div class="capacity-list" id="dash-capacity-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: Frankie Varieties -->
+      <section class="tab-view" id="view-varieties" data-admin-only="1">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Frankie Varieties &amp; Menu</h1>
+            <p class="page-subtitle">Manage Frankie menu items, selling prices, ingredients, and live preparation capacity.</p>
+          </div>
+          <button type="button" class="btn-primary" id="btn-add-variety">+ Add New Frankie</button>
+        </div>
+
+        <div class="summary-grid-3">
+          <div class="summary-card">
+            <span class="summary-label">TOTAL STOCK VALUE</span>
+            <span class="summary-value" id="var-total-value">₹4607</span>
+          </div>
+          <div class="summary-card">
+            <span class="summary-label">BELOW TARGET / LOW</span>
+            <span class="summary-value" id="var-below-target">9 items (Est ₹2574)</span>
+          </div>
+          <div class="summary-card">
+            <span class="summary-label">WASTAGE &amp; VARIANCE LOSS</span>
+            <span class="summary-value" id="var-wastage-loss">₹338</span>
+          </div>
+        </div>
+
+        <div class="filter-bar-card">
+          <div class="search-wrap flex-1">
+            <svg class="search-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="m21 21-4.3-4.3"/>
+            </svg>
+            <input type="text" id="var-search" class="search-input" placeholder="Search Frankie variety or ingredients..." />
+          </div>
+
+          <div class="filter-controls">
+            <div class="cat-dropdown-wrap" id="var-cat-dropdown">
+              <button type="button" class="cat-dropdown-btn" id="var-cat-btn">
+                <svg class="btn-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>
+                </svg>
+                <span id="var-cat-btn-label">All Categories</span>
+                <span class="caret-down">▾</span>
+              </button>
+              <div class="cat-dropdown-menu hidden" id="var-cat-menu"></div>
+            </div>
+
+            <div class="pill-group" id="var-cat-pills">
+              <button type="button" class="filter-pill active" data-cat="All">All</button>
+              <button type="button" class="filter-pill" data-cat="Veg">Veg</button>
+              <button type="button" class="filter-pill" data-cat="Paneer &amp; Cheese">Paneer &amp; Cheese</button>
+              <button type="button" class="filter-pill" data-cat="Special">Special</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card table-card">
+          <div class="table-scroll">
+            <table class="data-table varieties-table">
+              <thead>
+                <tr>
+                  <th>FRANKIE ITEM</th>
+                  <th>CATEGORY</th>
+                  <th>PRICE (₹)</th>
+                  <th>CAN MAKE / AVAILABLE</th>
+                  <th>STATUS</th>
+                  <th class="text-right">ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody id="varieties-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: Stock Inventory -->
+      <section class="tab-view" id="view-inventory" data-admin-only="1">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Raw Material &amp; Stock Inventory</h1>
+            <p class="page-subtitle">Add stock deliveries, reconcile physical shelf counts, track wastage, and generate vendor restock lists.</p>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="btn-outline" id="btn-open-restock-list">
+              <svg class="btn-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="8" y="2" width="8" height="4" rx="1"/>
+                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
+                <path d="M12 11h4M12 16h4M8 11h.01M8 16h.01"/>
+              </svg>
+              <span>Restock List</span>
+              <span class="badge-circle-amber" id="restock-list-badge">9</span>
+            </button>
+            <button type="button" class="btn-primary" id="btn-add-ingredient">+ Add New Ingredient</button>
+          </div>
+        </div>
+
+        <div class="summary-grid-3">
+          <div class="summary-card">
+            <span class="summary-label">TOTAL STOCK VALUE</span>
+            <span class="summary-value" id="inv-total-value">₹4607</span>
+          </div>
+          <div class="summary-card">
+            <span class="summary-label">BELOW TARGET / LOW</span>
+            <span class="summary-value" id="inv-below-target">9 items (Est ₹2574)</span>
+          </div>
+          <div class="summary-card">
+            <span class="summary-label">WASTAGE &amp; VARIANCE LOSS</span>
+            <span class="summary-value" id="inv-wastage-loss">₹338</span>
+          </div>
+        </div>
+
+        <div class="filter-bar-card">
+          <div class="search-wrap flex-1">
+            <svg class="search-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="m21 21-4.3-4.3"/>
+            </svg>
+            <input type="text" id="inv-search" class="search-input" placeholder="Search Roti, Paneer, Cheese, Supplier..." />
+          </div>
+
+          <div class="filter-controls">
+            <select id="inv-cat-select" class="filter-select">
+              <option value="All">All Categories</option>
+            </select>
+
+            <div class="pill-group" id="inv-status-pills">
+              <button type="button" class="filter-pill active" data-filter="All">All Items</button>
+              <button type="button" class="filter-pill" data-filter="Low">Low / Out of Stock</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card table-card">
+          <div class="table-scroll">
+            <table class="data-table inventory-table">
+              <thead>
+                <tr>
+                  <th>INGREDIENT / SUPPLIER</th>
+                  <th>CATEGORY</th>
+                  <th>CURRENT / TARGET</th>
+                  <th>MIN ALERT</th>
+                  <th>STATUS</th>
+                  <th class="text-right">STOCK ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody id="inventory-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: Frankie Recipes (BOM) -->
+      <section class="tab-view" id="view-bom" data-admin-only="1">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Frankie Recipes &amp; Stock Mapping</h1>
+            <p class="page-subtitle">Define exact ingredient quantities used in 1 unit of each Frankie for automatic deduction.</p>
+          </div>
+          <button type="button" class="btn-primary" id="btn-bom-add-variety">+ Add New Frankie Item</button>
+        </div>
+
+        <div class="bom-layout">
+          <div class="bom-sidebar">
+            <div class="bom-col-label">SELECT FRANKIE TO CONFIGURE</div>
+            <div class="bom-list" id="bom-variety-list"></div>
+          </div>
+
+          <div class="card bom-editor-card" id="bom-editor-card"></div>
+        </div>
+      </section>
+
+      <!-- TAB 6: Order History & Logs -->
+      <section class="tab-view" id="view-logs">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Order History &amp; Stock Audit Log</h1>
+            <p class="page-subtitle">Track every completed/cancelled order and every manual or automatic stock movement.</p>
+          </div>
+          <a href="/api/orders/export/" class="btn-outline" id="btn-export-csv" data-admin-only="1">
+            <svg class="btn-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span>Export Orders CSV</span>
+          </a>
+        </div>
+
+        <div class="logs-layout">
+          <div class="card panel-card">
+            <div class="panel-header">
+              <h2 class="panel-title">Recent Orders</h2>
+              <span class="muted-count" id="logs-total-orders">7 total orders</span>
+            </div>
+            <div class="orders-table-scroll">
+              <table class="data-table orders-table">
+                <thead>
+                  <tr>
+                    <th>ORDER</th>
+                    <th>ITEMS</th>
+                    <th>TOTAL</th>
+                    <th>STATUS</th>
+                    <th class="text-right">ACTION</th>
+                  </tr>
+                </thead>
+                <tbody id="orders-history-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card panel-card">
+            <div class="panel-header-stack">
+              <h2 class="panel-title">Stock Deduction &amp; Restock Log</h2>
+              <p class="panel-subtitle" id="logs-entries-count">Showing 8 entries</p>
+            </div>
+            <div class="pill-group log-filter-pills" id="log-filter-pills">
+              <button type="button" class="filter-pill active" data-type="All">All</button>
+              <button type="button" class="filter-pill" data-type="Orders">Orders</button>
+              <button type="button" class="filter-pill" data-type="Restocks">Restocks</button>
+              <button type="button" class="filter-pill" data-type="WasteCount">Waste &amp; Count</button>
+            </div>
+            <div class="audit-log-list" id="audit-log-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 7: Sales Report -->
+      <section class="tab-view" id="view-report">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Sales Report</h1>
+            <p class="page-subtitle">Track Frankie-wise sales, customer details, date ranges, and export formatted Excel reports.</p>
+          </div>
+          <div class="header-actions">
+            <a href="/api/reports/sales/export/?period=today" class="btn-excel-export" id="btn-report-excel">
+              <svg class="btn-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/>
+                <polyline points="14 2 14 8 20 8"/>
+                <path d="M8 13h2l2 4 2-4h2"/>
+              </svg>
+              <span>Download Excel (.xlsx)</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="kpi-grid report-kpi-grid">
+          <div class="kpi-card kpi-green">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">TOTAL SALE</div>
+                <div class="kpi-value" id="rep-total-sale">₹0</div>
+                <div class="kpi-sub text-emerald" id="rep-sub-gst">Subtotal ₹0 + GST ₹0</div>
+              </div>
+              <div class="kpi-icon-box icon-mint">₹</div>
+            </div>
+          </div>
+
+          <div class="kpi-card kpi-orange">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">ORDERS IN REPORT</div>
+                <div class="kpi-value" id="rep-order-count">0</div>
+                <div class="kpi-sub text-muted" id="rep-qty-sold">0 Frankies sold</div>
+              </div>
+              <div class="kpi-icon-box icon-peach">
+                <svg class="kpi-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/>
+                  <line x1="4" y1="22" x2="4" y2="15"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="kpi-card kpi-amber">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">TOP FRANKIE</div>
+                <div class="kpi-value kpi-value-sm" id="rep-top-frankie">—</div>
+                <div class="kpi-sub text-muted" id="rep-top-qty">0 pcs sold</div>
+              </div>
+              <div class="kpi-icon-box icon-amber">
+                <svg class="kpi-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="8" r="6"/>
+                  <path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="kpi-card kpi-navy">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">AVG ORDER VALUE</div>
+                <div class="kpi-value" id="rep-avg-order">₹0</div>
+                <div class="kpi-sub text-muted" id="rep-range-badge">Today</div>
+              </div>
+              <div class="kpi-icon-box icon-slate">
+                <svg class="kpi-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="20" x2="12" y2="10"/>
+                  <line x1="18" y1="20" x2="18" y2="4"/>
+                  <line x1="6" y1="20" x2="6" y2="16"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="report-toolbar-card">
+          <div class="report-date-row">
+            <div class="pill-group" id="report-period-pills">
+              <button type="button" class="filter-pill active" data-period="today">Today</button>
+              <button type="button" class="filter-pill" data-period="3days">Last 3 Days</button>
+              <button type="button" class="filter-pill" data-period="weekly">Weekly</button>
+              <button type="button" class="filter-pill" data-period="monthly">Monthly</button>
+              <button type="button" class="filter-pill" data-period="yearly">Yearly</button>
+              <button type="button" class="filter-pill" data-period="all">All Dates</button>
+            </div>
+
+            <div class="report-individual-date-wrap">
+              <label class="report-date-label" for="report-date-input">Individual Date:</label>
+              <input type="date" id="report-date-input" class="report-date-input" />
+              <button type="button" class="btn-date-clear hidden" id="btn-report-clear-date">Clear</button>
+            </div>
+
+            <div class="report-range-wrap">
+              <label class="report-date-label" for="report-start-input">From:</label>
+              <input type="date" id="report-start-input" class="report-date-input" />
+              <label class="report-date-label" for="report-end-input">To:</label>
+              <input type="date" id="report-end-input" class="report-date-input" />
+            </div>
+          </div>
+
+          <div class="report-search-row">
+            <div class="search-wrap flex-1">
+              <svg class="search-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"/>
+                <path d="m21 21-4.3-4.3"/>
+              </svg>
+              <input
+                type="text"
+                id="report-search"
+                class="search-input"
+                placeholder="Search Frankie name, Customer name, Order #, or Date..."
+              />
+            </div>
+
+            <select id="report-status-select" class="filter-select" aria-label="Filter order status">
+              <option value="active">Active Sales</option>
+              <option value="completed">Completed Only</option>
+              <option value="preparing">Preparing Only</option>
+              <option value="all">All (incl. Cancelled)</option>
+            </select>
+
+            <span class="report-showing-pill" id="report-showing-pill">Showing: Today</span>
+          </div>
+        </div>
+
+        <div class="card table-card">
+          <div class="table-scroll">
+            <table class="data-table report-table">
+              <thead>
+                <tr>
+                  <th>DATE &amp; TIME</th>
+                  <th>ORDER #</th>
+                  <th>CUSTOMER NAME</th>
+                  <th>FRANKIE NAME</th>
+                  <th class="text-right">QTY</th>
+                  <th class="text-right">PRICE (₹)</th>
+                  <th class="text-right">SUBTOTAL</th>
+                  <th class="text-right">GST (5%)</th>
+                  <th class="text-right">TOTAL SALE</th>
+                  <th>STATUS</th>
+                </tr>
+              </thead>
+              <tbody id="report-tbody"></tbody>
+              <tfoot id="report-tfoot"></tfoot>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 8: Live Order Tracker (inside main pane with sidebar visible) -->
+      <section class="tab-view" id="view-tracker">
+        <div class="tracker-back-row">
+          <button type="button" class="btn-outline btn-back-history" id="btn-tracker-back">
+            <span>←</span>
+            <span>Back to Order History</span>
+          </button>
+        </div>
+
+        <div id="tracker-content"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: Add / Edit Frankie -->
+  <div class="modal-backdrop hidden" id="modal-variety">
+    <div class="modal-box modal-variety-box">
+      <div class="modal-header">
+        <h3 class="modal-title" id="modal-variety-title">Add New Frankie</h3>
+        <button type="button" class="modal-close" data-close="modal-variety">×</button>
+      </div>
+      <form id="form-variety" class="modal-body">
+        <input type="hidden" id="vf-id" />
+        <div class="form-group">
+          <label class="form-label" for="vf-name">Frankie Name</label>
+          <input type="text" id="vf-name" class="form-input" placeholder="e.g. Classic Veg Aloo Frankie" required />
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="form-label" for="vf-category">Category</label>
+            <select id="vf-category" class="form-input">
+              <option value="Veg">Veg</option>
+              <option value="Paneer &amp; Cheese">Paneer &amp; Cheese</option>
+              <option value="Special">Special</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="vf-price">Selling Price (₹)</label>
+            <input type="number" id="vf-price" class="form-input" value="110" min="1" required />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Ingredients (Searchable Dropdown)</label>
+          <div class="selected-tags" id="vf-selected-tags"></div>
+          <div class="searchable-dropdown" id="vf-dropdown-wrap">
+            <input
+              type="text"
+              id="vf-ing-search"
+              class="form-input dropdown-trigger-input"
+              placeholder="Search &amp; select ingredients from stock..."
+              autocomplete="off"
+            />
+            <span class="dropdown-caret">▾</span>
+            <div class="dropdown-menu hidden" id="vf-ing-dropdown"></div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <div class="image-label-row">
+            <label class="form-label">Frankie Image</label>
+            <button type="button" class="btn-link-clear" id="vf-clear-img">Clear</button>
+          </div>
+          <div class="image-upload-row">
+            <div class="image-preview-box" id="vf-img-preview">
+              <span>Frankie</span>
+            </div>
+            <div class="image-inputs-col">
+              <div class="file-choose-row">
+                <label class="btn-choose-file" for="vf-file-input">Choose File</label>
+                <input type="file" id="vf-file-input" accept="image/*" hidden />
+                <span class="file-name-label" id="vf-file-name">No file chosen</span>
+              </div>
+              <input type="url" id="vf-img-url" class="form-input" placeholder="Or paste image URL (https://...)" />
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-modal-cancel" data-close="modal-variety">Cancel</button>
+          <button type="submit" class="btn-primary">Save Frankie</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Order Receipt -->
+  <div class="modal-backdrop hidden" id="modal-receipt">
+    <div class="modal-box modal-receipt-box">
+      <div class="modal-header">
+        <h3 class="modal-title" id="receipt-modal-title">Order #114 Receipt</h3>
+        <button type="button" class="modal-close" data-close="modal-receipt">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="receipt-paper" id="receipt-paper"></div>
+        <div class="modal-footer receipt-footer">
+          <button type="button" class="btn-outline" id="btn-print-receipt">
+            <svg class="btn-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 6 2 18 2 18 9"/>
+              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/>
+              <rect x="6" y="14" width="12" height="8"/>
+            </svg>
+            <span>Print</span>
+          </button>
+          <button type="button" class="btn-primary" data-close="modal-receipt">Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Add New Ingredient -->
+  <div class="modal-backdrop hidden" id="modal-ingredient">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 class="modal-title">Add New Ingredient</h3>
+        <button type="button" class="modal-close" data-close="modal-ingredient">×</button>
+      </div>
+      <form id="form-ingredient" class="modal-body">
+        <div class="form-group">
+          <label class="form-label" for="ing-name">Ingredient Name</label>
+          <input type="text" id="ing-name" class="form-input" placeholder="e.g. Peri Peri Seasoning" required />
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="form-label" for="ing-category">Category</label>
+            <select id="ing-category" class="form-input">
+              <option value="Roti">Roti</option>
+              <option value="Fillings &amp; Protein">Fillings &amp; Protein</option>
+              <option value="Dairy &amp; Cheese">Dairy &amp; Cheese</option>
+              <option value="Sauces &amp; Chutneys">Sauces &amp; Chutneys</option>
+              <option value="Veggies &amp; Produce">Veggies &amp; Produce</option>
+              <option value="Spices &amp; Butter">Spices &amp; Butter</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ing-unit">Unit</label>
+            <select id="ing-unit" class="form-input">
+              <option value="pcs">pcs</option>
+              <option value="g">g</option>
+              <option value="ml">ml</option>
+              <option value="kg">kg</option>
+              <option value="L">L</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row-3">
+          <div class="form-group">
+            <label class="form-label" for="ing-current">Current Stock</label>
+            <input type="number" step="any" min="0" id="ing-current" class="form-input" value="500" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ing-target">Target Stock</label>
+            <input type="number" step="any" min="1" id="ing-target" class="form-input" value="1000" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ing-min">Min Alert</label>
+            <input type="number" step="any" min="0" id="ing-min" class="form-input" value="100" required />
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="form-label" for="ing-cost">Cost per Unit (₹)</label>
+            <input type="number" step="any" min="0" id="ing-cost" class="form-input" value="0.50" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ing-supplier">Supplier</label>
+            <input type="text" id="ing-supplier" class="form-input" placeholder="e.g. Metro Wholesale" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-modal-cancel" data-close="modal-ingredient">Cancel</button>
+          <button type="submit" class="btn-primary">Save Ingredient</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Stock Adjustment (+ Add / - Waste / Count) -->
+  <div class="modal-backdrop hidden" id="modal-stock-adjust">
+    <div class="modal-box modal-sm">
+      <div class="modal-header">
+        <h3 class="modal-title" id="adj-modal-title">Restock Ingredient</h3>
+        <button type="button" class="modal-close" data-close="modal-stock-adjust">×</button>
+      </div>
+      <form id="form-stock-adjust" class="modal-body">
+        <input type="hidden" id="adj-ing-id" />
+        <input type="hidden" id="adj-action" />
+        <div class="adj-info-box" id="adj-info-box"></div>
+        <div class="form-group">
+          <label class="form-label" id="adj-qty-label" for="adj-qty">Quantity</label>
+          <input type="number" step="any" min="0" id="adj-qty" class="form-input" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="adj-note">Note / Reference (Optional)</label>
+          <input type="text" id="adj-note" class="form-input" placeholder="e.g. Morning delivery / Prep spoilage" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-modal-cancel" data-close="modal-stock-adjust">Cancel</button>
+          <button type="submit" class="btn-primary" id="adj-submit-btn">Confirm</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Vendor Restock List -->
+  <div class="modal-backdrop hidden" id="modal-restock-list">
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <h3 class="modal-title">Vendor Restock List (Below Target)</h3>
+        <button type="button" class="modal-close" data-close="modal-restock-list">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="restock-list-body"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn-modal-cancel" data-close="modal-restock-list">Close</button>
+          <button type="button" class="btn-primary" id="btn-restock-all-target">Restock All to Target</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Confirmation Dialog -->
+  <div class="modal-backdrop hidden" id="modal-confirm">
+    <div class="modal-box modal-sm">
+      <div class="modal-header">
+        <h3 class="modal-title" id="confirm-title">Confirm Action</h3>
+        <button type="button" class="modal-close" data-close="modal-confirm">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="confirm-message" id="confirm-message"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn-modal-cancel" data-close="modal-confirm">Cancel</button>
+          <button type="button" class="btn-danger-solid" id="confirm-ok-btn">Confirm</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div class="toast-container" id="toast-container"></div>
+
+  {{ initial_state|json_script:"initial-state-data" }}
+  {{ initial_sales_report|json_script:"initial-sales-report" }}
+  {{ initial_tracker_order|json_script:"initial-tracker-order" }}
+  {{ firebase_web_config|json_script:"firebase-web-config" }}
+  <script type="module" src="{% static 'pos/js/firebase_auth.js' %}"></script>
+  <script src="{% static 'pos/js/app.js' %}"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+db.sqlite3
+media/
+staticfiles/
+.venv/
+venv/
+
+# Environment & secrets (never commit!)
+.env
+.env.*
+!.env.example
+*firebase*adminsdk*.json
+serviceAccount*.json
+secrets/
