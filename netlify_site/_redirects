@@ -1,0 +1,5 @@
+/login /login.html 200
+/login/ /login.html 200
+/signup /signup.html 200
+/signup/ /signup.html 200
+/orders/*/track/ /index.html 200

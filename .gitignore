@@ -13,6 +13,3 @@ venv/
 *firebase*adminsdk*.json
 serviceAccount*.json
 secrets/
-
-.firebase/
-netlify_site/

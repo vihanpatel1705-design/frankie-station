@@ -137,6 +137,7 @@ def serialize_order_for_customer(order):
     """Serialize a POS Order record cleanly for Customer App clients."""
     step = 5 if order.status == 'Completed' else max(1, min(5, int(order.tracker_step or 1)))
     is_cancelled = order.status == 'Cancelled'
+    is_completed = not is_cancelled and (order.status == 'Completed' or step >= 5)
     steps = []
     for st in Order.TRACKER_STEPS:
         s_num = st['step']
@@ -144,7 +145,7 @@ def serialize_order_for_customer(order):
             'cancelled'
             if is_cancelled
             else 'done'
-            if s_num < step
+            if (is_completed or s_num < step)
             else 'current'
             if s_num == step
             else 'upcoming'

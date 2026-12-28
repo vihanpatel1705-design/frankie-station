@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}" />
+  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20261228g" />
 </head>
 <body class="{% if not is_admin %}role-cashier{% endif %}">
   <div class="app-shell">
@@ -1075,6 +1075,6 @@
   {{ initial_tracker_order|json_script:"initial-tracker-order" }}
   {{ firebase_web_config|json_script:"firebase-web-config" }}
   <script type="module" src="{% static 'pos/js/firebase_auth.js' %}"></script>
-  <script src="{% static 'pos/js/app.js' %}"></script>
+  <script src="{% static 'pos/js/app.js' %}?v=20261228g"></script>
 </body>
 </html>

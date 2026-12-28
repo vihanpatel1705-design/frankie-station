@@ -149,6 +149,9 @@ class FrankieStationTests(TestCase):
         )
         self.assertEqual(step_res.status_code, 200)
         self.assertEqual(Order.objects.get(order_number=114).status, 'Completed')
+        from pos.order_service import serialize_order_for_customer
+        ser114 = serialize_order_for_customer(Order.objects.get(order_number=114))
+        self.assertEqual([s['state'] for s in ser114['steps']], ['done', 'done', 'done', 'done', 'done'])
 
         back_res = self.client.post(
             '/api/orders/114/tracker/',
@@ -804,3 +807,17 @@ class CustomerPosIntegrationTests(TestCase):
             cloud_sync.sync_with_cloud(force=True)
             self.assertEqual(Order.objects.get(order_number=ord_num).status, 'Cancelled')
             self.assertEqual(store_docs['customer_orders']['app_cloud_1']['status'], 'Cancelled')
+
+    def test_customer_api_orders_lookup_isolates_unfiltered_requests_by_email(self):
+        with patch('pos.views.verify_firebase_token') as mock_verify:
+            mock_verify.return_value = {
+                'uid': 'uid-cust-b',
+                'email': 'neha.other@example.com',
+                'name': 'Neha Shah',
+            }
+            res = Client().get(
+                '/customer-api/orders/lookup/',
+                HTTP_AUTHORIZATION='Bearer fake-token-b',
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.json()['orders'], [])

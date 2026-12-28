@@ -1242,7 +1242,7 @@ def customer_api_place_order(request):
 def customer_api_orders_lookup(request):
     if request.method == 'OPTIONS':
         return _cors_preflight()
-    _, err_resp = _authorize_customer_request(request)
+    decoded, err_resp = _authorize_customer_request(request)
     if err_resp:
         return err_resp
     _ensure_seeded()
@@ -1265,7 +1265,8 @@ def customer_api_orders_lookup(request):
     elif nums:
         qs = qs.filter(order_number__in=nums)
     else:
-        qs = qs[:15]
+        user_email = str(decoded.get('email') or '').strip()
+        qs = qs.filter(customer_note__icontains=user_email) if user_email else Order.objects.none()
 
     return _cors_json({
         'ok': True,

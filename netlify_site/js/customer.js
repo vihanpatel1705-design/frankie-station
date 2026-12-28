@@ -1,0 +1,2107 @@
+(function () {
+  'use strict';
+
+  const menuDataRaw = document.getElementById('initial-menu-data');
+  const ordersDataRaw = document.getElementById('initial-orders-data');
+  const tabDataRaw = document.getElementById('initial-tab-data');
+  const trackedRaw = document.getElementById('initial-tracked-data');
+  const userDataRaw = document.getElementById('initial-user-data');
+
+  let menuState = menuDataRaw ? JSON.parse(menuDataRaw.textContent) : { items: [] };
+  let myOrders = ordersDataRaw ? JSON.parse(ordersDataRaw.textContent) : [];
+  let activeTab = tabDataRaw ? JSON.parse(tabDataRaw.textContent) : 'menu';
+  let trackedOrder = trackedRaw ? JSON.parse(trackedRaw.textContent) : null;
+  let currentUser = userDataRaw ? JSON.parse(userDataRaw.textContent) : null;
+
+  const STORAGE_CART_KEY = 'fs_customer_cart_v1';
+  const STORAGE_PROFILE_KEY = 'fs_customer_profile_v1';
+  const STORAGE_ORDER_NUMS_KEY = 'fs_customer_order_nums_v1';
+  const STORAGE_FAV_KEY = 'fs_customer_favorites_v1';
+  const STORAGE_SETTINGS_KEY = 'fs_customer_settings_v1';
+  const STORAGE_LOCATION_KEY = 'fs_customer_location_v1';
+  const STORAGE_THEME_KEY = 'fs_customer_theme_v1';
+  const STORAGE_FEEDBACK_KEY = 'fs_customer_feedback_v1';
+
+  const PAYMENT_METHODS = [
+    'Pay at Counter (Cash / UPI)',
+    'UPI QR Instant',
+    'Card at Stall',
+  ];
+  const SPICE_LEVELS = ['Mild', 'Medium', 'Extra Spicy'];
+
+  const savedProfile = loadJsonStorage(STORAGE_PROFILE_KEY, {});
+  const savedSettings = loadJsonStorage(STORAGE_SETTINGS_KEY, {});
+  const savedLocation = loadJsonStorage(STORAGE_LOCATION_KEY, {});
+  const savedTheme = (() => {
+    try {
+      return localStorage.getItem(STORAGE_THEME_KEY) || 'beige';
+    } catch {
+      return 'beige';
+    }
+  })();
+
+  const ui = {
+    search: '',
+    searchOpen: false,
+    searchType: 'all',
+    vegCheeseMode: 'all', // 'all' | 'veg' | 'cheese'
+    iconFilter: 'all',    // 'all' | 'under99' | 'cheese' | 'special' | 'fast10' | 'favorites'
+    spotlightTab: 'top_selling', // 'top_selling' | 'fast10'
+    serviceTab: 'menu',
+    orderType: savedSettings.defaultOrderType || 'Takeaway / Parcel',
+    cart: loadJsonStorage(STORAGE_CART_KEY, []),
+    savedOrderNums: loadJsonStorage(STORAGE_ORDER_NUMS_KEY, []),
+    favorites: loadJsonStorage(STORAGE_FAV_KEY, []),
+    profile: {
+      name: savedProfile.name || '',
+      phone: savedProfile.phone || '',
+      email: savedProfile.email || '',
+      dob: savedProfile.dob || '',
+      anniversary: savedProfile.anniversary || '',
+      gender: savedProfile.gender || '',
+      note: savedProfile.note || '',
+      defaultPayment: savedProfile.defaultPayment || PAYMENT_METHODS[0],
+      defaultSpice: savedProfile.defaultSpice || 'Medium',
+    },
+    currentUser: currentUser,
+    settings: {
+      defaultOrderType: savedSettings.defaultOrderType || 'Takeaway / Parcel',
+      autoRefresh: savedSettings.autoRefresh !== undefined ? Boolean(savedSettings.autoRefresh) : true,
+      alerts: savedSettings.alerts !== undefined ? Boolean(savedSettings.alerts) : true,
+      largeText: Boolean(savedSettings.largeText),
+      reducedMotion: Boolean(savedSettings.reducedMotion),
+    },
+    theme: savedTheme,
+    pendingTheme: savedTheme,
+    fbRating: 5,
+    feedbackList: loadJsonStorage(STORAGE_FEEDBACK_KEY, []),
+    location: {
+      title: savedLocation.title || 'Frankie Station',
+      label: savedLocation.label || '',
+      lat: savedLocation.lat !== undefined ? savedLocation.lat : null,
+      lon: savedLocation.lon !== undefined ? savedLocation.lon : null,
+      accuracy: savedLocation.accuracy !== undefined ? savedLocation.accuracy : null,
+      source: savedLocation.source || '',
+    },
+    locating: false,
+    modItemId: null,
+    modQty: 1,
+    modSpice: 'Medium',
+    modPrefs: [],
+    lastReceiptOrder: null,
+    cancelBlockedOrders: {},
+  };
+
+  let trackerPollTimer = null;
+
+  function loadJsonStorage(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function saveJsonStorage(key, val) {
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
+    } catch {
+      // Ignore private-mode storage limits
+    }
+  }
+
+  function getCookie(name) {
+    const cookies = document.cookie ? document.cookie.split(';') : [];
+    for (let i = 0; i < cookies.length; i++) {
+      const c = cookies[i].trim();
+      if (c.startsWith(name + '=')) {
+        return decodeURIComponent(c.substring(name.length + 1));
+      }
+    }
+    return '';
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function showToast(msg, isError = false, options = {}) {
+    const container = document.getElementById('toast-container');
+    const hasClick = options && typeof options.onClick === 'function';
+    const el = document.createElement(hasClick ? 'button' : 'div');
+    if (hasClick) {
+      el.type = 'button';
+    }
+    const variant = options.variant || (isError ? 'error' : '');
+    el.className = 'toast' + (variant ? ' ' + variant : '') + (hasClick ? ' clickable' : '');
+    el.textContent = msg;
+    container.appendChild(el);
+    let removed = false;
+    const removeToast = () => {
+      if (removed) return;
+      removed = true;
+      el.remove();
+    };
+    if (hasClick) {
+      el.addEventListener('click', () => {
+        removeToast();
+        options.onClick();
+      });
+    }
+    const duration = Number(options.duration || (hasClick ? 6500 : 3000));
+    setTimeout(removeToast, duration);
+  }
+
+  function openModal(id) {
+    document.getElementById(id).classList.remove('hidden');
+  }
+
+  function closeModal(id) {
+    document.getElementById(id).classList.add('hidden');
+  }
+
+  function isCheeseItem(item) {
+    return (
+      item.category === 'Paneer & Cheese' ||
+      (item.ingredients_text || '').toLowerCase().includes('cheese') ||
+      (item.name || '').toLowerCase().includes('cheese')
+    );
+  }
+
+  function isVegWrapItem(item) {
+    return item.category === 'Veg';
+  }
+
+  function switchTab(tab) {
+    activeTab = tab;
+    const navTab = tab === 'profile' ? 'account' : tab;
+    document.querySelectorAll('.top-nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === navTab));
+    document.querySelectorAll('.mbn-btn[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === navTab));
+    document.querySelectorAll('.view-section').forEach((s) => s.classList.toggle('active', s.id === 'view-' + tab));
+
+    if (tab === 'track') {
+      startTrackerPolling();
+      renderTrackView();
+    } else {
+      stopTrackerPolling();
+    }
+    if (tab === 'orders') {
+      refreshOrdersLookup();
+    }
+    if (tab === 'account') {
+      renderAccountView();
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  function startTrackerPolling() {
+    stopTrackerPolling();
+    if (!ui.settings.autoRefresh) return;
+    trackerPollTimer = setInterval(() => {
+      if (activeTab === 'track' && trackedOrder && trackedOrder.status === 'Preparing') {
+        fetchTrackOrder(trackedOrder.order_number, { silent: true });
+      }
+    }, 5000);
+  }
+
+  function stopTrackerPolling() {
+    if (trackerPollTimer) {
+      clearInterval(trackerPollTimer);
+      trackerPollTimer = null;
+    }
+  }
+
+  /* ==================== PROFILE PREFERENCES ==================== */
+  function syncProfileToCheckout() {
+    const nameEl = document.getElementById('cust-name');
+    const phoneEl = document.getElementById('cust-phone');
+    const noteEl = document.getElementById('cust-note');
+    const payEl = document.getElementById('cust-payment');
+
+    if (ui.profile.name && !nameEl.value) nameEl.value = ui.profile.name;
+    if (ui.profile.phone && !phoneEl.value) phoneEl.value = ui.profile.phone;
+    if (ui.profile.note && !noteEl.value) noteEl.value = ui.profile.note;
+    if (ui.profile.defaultPayment && payEl) payEl.value = ui.profile.defaultPayment;
+
+    const initials = (ui.profile.name || 'FS')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || '')
+      .join('');
+    document.getElementById('header-avatar-initials').textContent = initials || 'FS';
+    const accAvatar = document.getElementById('acc-avatar-circle');
+    if (accAvatar) accAvatar.textContent = initials || 'FS';
+    const profAvatar = document.getElementById('prof-avatar-circle');
+    if (profAvatar) profAvatar.textContent = (initials || 'F').slice(0, 1);
+  }
+
+  function persistProfile(partial = {}) {
+    ui.profile = { ...ui.profile, ...partial };
+    saveJsonStorage(STORAGE_PROFILE_KEY, ui.profile);
+    syncProfileToCheckout();
+    renderAccountView();
+  }
+
+  function renderLocationUI() {
+    const titleEl = document.getElementById('header-loc-title');
+    const subEl = document.getElementById('header-location-text');
+    const accLocEl = document.getElementById('acc-loc-val');
+    const statusCard = document.getElementById('loc-status-card');
+    const statusTitle = document.getElementById('loc-status-title');
+    const statusCoords = document.getElementById('loc-status-coords');
+
+    const hasLoc = Boolean((ui.location.label || '').trim());
+    if (titleEl) {
+      titleEl.textContent = hasLoc ? ui.location.label : 'Frankie Station';
+    }
+    if (subEl) {
+      if (!hasLoc) {
+        subEl.textContent = 'Tap to detect live location • Pure Veg';
+      } else if (ui.location.lat !== null && ui.location.lon !== null) {
+        const accPart = ui.location.accuracy ? ` (±${Math.round(ui.location.accuracy)}m)` : '';
+        subEl.textContent = `Live GPS • ${Number(ui.location.lat).toFixed(4)}, ${Number(ui.location.lon).toFixed(4)}${accPart}`;
+      } else {
+        subEl.textContent = 'Saved Customer Location • Pure Veg Kitchen';
+      }
+    }
+    if (accLocEl) {
+      accLocEl.textContent = hasLoc ? ui.location.label : 'Detect';
+    }
+    if (statusCard && statusTitle && statusCoords) {
+      statusCard.classList.toggle('hidden', !hasLoc);
+      if (hasLoc) {
+        statusTitle.textContent = ui.location.source === 'gps' ? 'Live GPS Location Active' : 'Saved Location';
+        statusCoords.textContent =
+          ui.location.lat !== null && ui.location.lon !== null
+            ? `${ui.location.label} • Lat ${Number(ui.location.lat).toFixed(5)}, Lon ${Number(ui.location.lon).toFixed(5)}`
+            : ui.location.label;
+      }
+    }
+  }
+
+  function saveLocation(locData) {
+    ui.location = {
+      title: locData.title || locData.label || 'Frankie Station',
+      label: locData.label || '',
+      lat: locData.lat !== undefined ? locData.lat : null,
+      lon: locData.lon !== undefined ? locData.lon : null,
+      accuracy: locData.accuracy !== undefined ? locData.accuracy : null,
+      source: locData.source || 'manual',
+    };
+    saveJsonStorage(STORAGE_LOCATION_KEY, ui.location);
+    const manualInp = document.getElementById('loc-manual-input');
+    if (manualInp) manualInp.value = ui.location.label || '';
+    renderLocationUI();
+  }
+
+  function setLocatingState(isBusy) {
+    ui.locating = isBusy;
+    const btn = document.getElementById('btn-detect-gps');
+    const lbl = document.getElementById('btn-detect-gps-label');
+    if (btn) btn.disabled = isBusy;
+    if (lbl) lbl.textContent = isBusy ? 'Detecting Live GPS...' : 'Use Current Live GPS Location';
+  }
+
+  window.onNativeLocationSuccess = function (lat, lon, accuracy, label) {
+    setLocatingState(false);
+    const numLat = Number(lat);
+    const numLon = Number(lon);
+    const cleanLabel =
+      (label && String(label).trim()) ||
+      (Number.isFinite(numLat) && Number.isFinite(numLon)
+        ? `GPS (${numLat.toFixed(4)}, ${numLon.toFixed(4)})`
+        : 'Live GPS Location');
+    saveLocation({
+      title: cleanLabel,
+      label: cleanLabel,
+      lat: Number.isFinite(numLat) ? numLat : null,
+      lon: Number.isFinite(numLon) ? numLon : null,
+      accuracy: Number.isFinite(Number(accuracy)) ? Number(accuracy) : null,
+      source: 'gps',
+    });
+    showToast(`Live location set: ${cleanLabel}`);
+  };
+
+  window.onNativeLocationError = function (message) {
+    setLocatingState(false);
+    showToast(message || 'Unable to detect GPS location. Enter your area manually.', true);
+  };
+
+  function detectLiveLocation() {
+    setLocatingState(true);
+    if (window.FrankieAndroidBridge && typeof window.FrankieAndroidBridge.requestLiveLocation === 'function') {
+      window.FrankieAndroidBridge.requestLiveLocation();
+      return;
+    }
+    if (!navigator.geolocation) {
+      setLocatingState(false);
+      showToast('GPS is not supported in this browser. Enter your area manually.', true);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        const acc = pos.coords.accuracy;
+        let label = `GPS (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
+        try {
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), 3000);
+          const resp = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`,
+            { signal: ctrl.signal }
+          );
+          clearTimeout(tid);
+          if (resp.ok) {
+            const geo = await resp.json();
+            const addr = geo.address || {};
+            const parts = [
+              addr.suburb || addr.neighbourhood || addr.road || addr.village || addr.town,
+              addr.city || addr.state_district || addr.state,
+            ].filter(Boolean);
+            if (parts.length) label = parts.join(', ');
+          }
+        } catch {
+          // Offline fallback uses numeric coordinates
+        }
+        window.onNativeLocationSuccess(lat, lon, acc, label);
+      },
+      (err) => {
+        const msg =
+          err && err.code === 1
+            ? 'Location permission denied. Enter your area or stall note below.'
+            : 'Unable to fetch GPS signal right now. Try entering area manually.';
+        window.onNativeLocationError(msg);
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+    );
+  }
+
+  function resolveThemeValue(themeOpt) {
+    if (themeOpt === 'system') {
+      const darkPref = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      return darkPref ? 'dark' : 'beige';
+    }
+    return themeOpt || 'beige';
+  }
+
+  function applyTheme(themeOpt, persist = false) {
+    ui.theme = themeOpt || 'beige';
+    const resolved = resolveThemeValue(ui.theme);
+    document.documentElement.dataset.theme = resolved === 'beige' ? '' : resolved;
+    if (persist) {
+      try {
+        localStorage.setItem(STORAGE_THEME_KEY, ui.theme);
+      } catch {
+        // Ignore storage error
+      }
+    }
+    const labelMap = {
+      beige: 'Warm Beige',
+      light: 'Light',
+      dark: 'Dark',
+      system: 'Device',
+    };
+    const themeValEl = document.getElementById('acc-theme-val');
+    if (themeValEl) themeValEl.textContent = labelMap[ui.theme] || 'Warm Beige';
+    document.querySelectorAll('.appearance-radio-row[data-theme-opt]').forEach((row) => {
+      row.classList.toggle('active', row.dataset.themeOpt === ui.theme);
+    });
+  }
+
+  function applyAccessibilityUI() {
+    document.documentElement.dataset.fontScale = ui.settings.largeText ? 'large' : '';
+    document.documentElement.dataset.reducedMotion = ui.settings.reducedMotion ? 'true' : '';
+    const lgPill = document.getElementById('pill-a11y-largetext');
+    if (lgPill) lgPill.classList.toggle('on', Boolean(ui.settings.largeText));
+    const rmPill = document.getElementById('pill-a11y-reducedmotion');
+    if (rmPill) rmPill.classList.toggle('on', Boolean(ui.settings.reducedMotion));
+    const a11yVal = document.getElementById('acc-a11y-val');
+    if (a11yVal) {
+      a11yVal.textContent = ui.settings.largeText || ui.settings.reducedMotion ? 'Custom' : 'Standard';
+    }
+  }
+
+  function syncSettingsUI() {
+    const orderVal = document.getElementById('set-ordertype-val');
+    if (orderVal) {
+      orderVal.textContent = ui.settings.defaultOrderType.startsWith('Dine') ? 'Dine-In' : 'Takeaway';
+    }
+    const autoPill = document.getElementById('pill-set-autorefresh');
+    if (autoPill) autoPill.classList.toggle('on', Boolean(ui.settings.autoRefresh));
+    const alertsPill = document.getElementById('pill-set-alerts');
+    if (alertsPill) alertsPill.classList.toggle('on', Boolean(ui.settings.alerts));
+    document.querySelectorAll('.order-type-btn').forEach((b) =>
+      b.classList.toggle('active', b.dataset.type === ui.orderType)
+    );
+    applyAccessibilityUI();
+  }
+
+  function persistSettings(partial = {}) {
+    ui.settings = { ...ui.settings, ...partial };
+    if (partial.defaultOrderType) {
+      ui.orderType = partial.defaultOrderType;
+    }
+    saveJsonStorage(STORAGE_SETTINGS_KEY, ui.settings);
+    if (activeTab === 'track') startTrackerPolling();
+    syncSettingsUI();
+  }
+
+  function renderAccountView() {
+    const name = (ui.profile.name || '').trim() || 'Guest Customer';
+    const metaParts = [];
+    if (ui.profile.phone) metaParts.push(ui.profile.phone);
+    if (ui.profile.email) metaParts.push(ui.profile.email);
+    if (ui.profile.note) metaParts.push(`Default: ${ui.profile.note}`);
+
+    document.getElementById('acc-display-name').textContent = name;
+    document.getElementById('acc-display-meta').textContent =
+      metaParts.length ? metaParts.join(' • ') : 'Tap Edit profile to save name, mobile & preferences';
+    const roleBadgeEl = document.getElementById('acc-role-badge');
+    if (roleBadgeEl) {
+      if (ui.currentUser && ui.currentUser.role_label) {
+        roleBadgeEl.textContent = ui.currentUser.role_label;
+        roleBadgeEl.classList.remove('hidden');
+      } else {
+        roleBadgeEl.textContent = '';
+        roleBadgeEl.classList.add('hidden');
+      }
+    }
+
+    const orderCount = (myOrders || []).length;
+    const totalSpent = (myOrders || []).reduce((acc, o) => acc + Number(o.total || 0), 0);
+    document.getElementById('acc-club-main').textContent =
+      orderCount > 0
+        ? `${orderCount} order${orderCount === 1 ? '' : 's'} placed • ₹${totalSpent} ordered`
+        : '0 orders placed from this device yet';
+
+    const shortPay =
+      ui.profile.defaultPayment === 'UPI QR Instant'
+        ? 'UPI QR'
+        : ui.profile.defaultPayment === 'Card at Stall'
+        ? 'Card'
+        : 'Counter';
+    document.getElementById('acc-payment-sub').textContent = shortPay;
+    document.getElementById('acc-spice-sub').textContent = ui.profile.defaultSpice || 'Medium';
+    document.getElementById('acc-orders-count').textContent = String(orderCount);
+    document.getElementById('acc-fav-count').textContent = String((ui.favorites || []).length);
+    const prefValEl = document.getElementById('acc-pref-val');
+    if (prefValEl) prefValEl.textContent = ui.profile.defaultSpice || 'Medium';
+    const payRowValEl = document.getElementById('acc-pay-row-val');
+    if (payRowValEl) payRowValEl.textContent = shortPay;
+    const vcValEl = document.getElementById('acc-vc-mode-val');
+    if (vcValEl) {
+      vcValEl.textContent =
+        ui.vegCheeseMode === 'veg' ? 'Veg Only' : ui.vegCheeseMode === 'cheese' ? 'Cheese Only' : 'All (Veg + Cheese)';
+    }
+    const fbCountEl = document.getElementById('acc-feedback-count');
+    if (fbCountEl) {
+      fbCountEl.textContent = String((ui.feedbackList || []).length);
+      fbCountEl.classList.toggle('hidden', (ui.feedbackList || []).length === 0);
+    }
+  }
+
+  /* ==================== VEG / CHEESE SWITCH & FILTERING ==================== */
+  function setVegCheeseMode(mode) {
+    ui.vegCheeseMode = mode;
+    const card = document.getElementById('veg-cheese-switch');
+    card.dataset.mode = mode;
+    document.getElementById('vc-mode-caption').textContent =
+      mode === 'veg' ? 'VEG' : mode === 'cheese' ? 'CHEESE' : 'ALL';
+    renderSpotlight();
+    renderMenuGrid();
+    renderSearchLivePanel();
+    renderAccountView();
+  }
+
+  function setIconFilter(filterKey, { scrollToMenu = false } = {}) {
+    ui.iconFilter = filterKey;
+    document.querySelectorAll('#menu-category-pills .icon-filter-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.filter === filterKey);
+    });
+    renderSpotlight();
+    renderMenuGrid();
+    if (scrollToMenu && filterKey !== 'all') {
+      const headEl = document.querySelector('.menu-section-head');
+      if (headEl) {
+        headEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  }
+
+  function getFilteredItems() {
+    const q = ui.search.trim().toLowerCase();
+    return (menuState.items || []).filter((item) => {
+      // Switchable VEG / CHEESE filter (no Non-Veg ever exists)
+      if (ui.vegCheeseMode === 'veg' && !isVegWrapItem(item)) return false;
+      if (ui.vegCheeseMode === 'cheese' && !isCheeseItem(item)) return false;
+
+      // Icon filter strip
+      if (ui.iconFilter === 'under99' && item.selling_price > 99) return false;
+      if (ui.iconFilter === 'cheese' && !isCheeseItem(item)) return false;
+      if (
+        ui.iconFilter === 'special' &&
+        item.category !== 'Special' &&
+        !(item.name || '').toLowerCase().includes('special')
+      ) {
+        return false;
+      }
+      if (ui.iconFilter === 'fast10' && (item.prep_minutes || 10) > 10) return false;
+      if (ui.iconFilter === 'favorites' && !ui.favorites.includes(item.id)) return false;
+
+      // Keyword search
+      if (q) {
+        const hay = `${item.name} ${item.description || ''} ${item.ingredients_text || ''} ${item.category}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderSpotlight() {
+    const items = getFilteredItems();
+
+    let list = [...items];
+    if (ui.spotlightTab === 'top_selling') {
+      list.sort((a, b) => Number(b.is_bestseller) - Number(a.is_bestseller) || a.selling_price - b.selling_price);
+      document.getElementById('spotlight-hint').textContent = 'Most ordered Frankies at the station';
+    } else {
+      list = list.filter((it) => (it.prep_minutes || 10) <= 10);
+      list.sort((a, b) => (a.prep_minutes || 10) - (b.prep_minutes || 10));
+      document.getElementById('spotlight-hint').textContent = 'Ready off the tawa in 10 mins or less';
+    }
+
+    const wrap = document.getElementById('spotlight-carousel');
+    if (!list.length) {
+      wrap.innerHTML = `<div style="padding:18px;color:#7c6858;font-size:13px;">No matching Frankies for this filter. Switch Veg / Cheese above to view all rolls!</div>`;
+      return;
+    }
+
+    wrap.innerHTML = list
+      .map((item) => {
+        const isFav = ui.favorites.includes(item.id);
+        const inCartQty = getItemQtyInCart(item.id);
+        const topLabel = item.is_bestseller ? 'TOP SELLING' : isCheeseItem(item) ? 'CHEESE PICK' : 'PURE VEG';
+        const priceBadge = item.selling_price <= 99 ? `ONLY ₹${item.selling_price}` : `AT ₹${item.selling_price}`;
+        const actionHtml =
+          inCartQty > 0
+            ? `
+              <div class="stepper-pill spot-stepper">
+                <button type="button" class="stepper-btn js-card-dec" data-id="${item.id}">−</button>
+                <span class="stepper-val">${inCartQty}</span>
+                <button type="button" class="stepper-btn js-card-inc" data-id="${item.id}">+</button>
+              </div>
+            `
+            : `<button type="button" class="btn-add-food js-card-add" data-id="${item.id}" style="width:100%;" ${item.available_qty <= 0 ? 'disabled' : ''}>${item.available_qty <= 0 ? 'Sold Out' : '+ Add Roll'}</button>`;
+
+        return `
+          <article class="spot-card">
+            <div class="spot-thumb-wrap">
+              <img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.name)}" />
+              <span class="spot-top-badge">${topLabel}</span>
+              <button
+                type="button"
+                class="spot-fav-btn ${isFav ? 'active' : ''} js-toggle-fav"
+                data-id="${item.id}"
+                aria-label="Favorite ${escapeHtml(item.name)}"
+              >${isFav ? '♥' : '♡'}</button>
+              <div class="spot-scrim">
+                <div class="spot-offer-line">${priceBadge}</div>
+              </div>
+            </div>
+            <div class="spot-body">
+              <h3 class="spot-title">${escapeHtml(item.name)}</h3>
+              <div class="spot-meta">🔥 Top Selling • ${item.prep_minutes || 10} mins</div>
+              <div class="spot-cat">${escapeHtml(item.category)} • ${item.available_qty} left</div>
+              <div class="spot-action-wrap">${actionHtml}</div>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+  }
+
+  function renderSearchLivePanel() {
+    const panel = document.getElementById('search-live-panel');
+    const resultsEl = document.getElementById('search-live-results');
+    const titleEl = document.getElementById('search-live-title');
+    if (!panel || !resultsEl) return;
+
+    const shouldShow = ui.searchOpen || Boolean(ui.search.trim());
+    panel.classList.toggle('hidden', !shouldShow);
+    if (!shouldShow) return;
+
+    const q = ui.search.trim().toLowerCase();
+    const matches = (menuState.items || []).filter((item) => {
+      if (ui.vegCheeseMode === 'veg' && !isVegWrapItem(item)) return false;
+      if (ui.vegCheeseMode === 'cheese' && !isCheeseItem(item)) return false;
+      if (ui.searchType !== 'all' && item.category !== ui.searchType) return false;
+      if (!q) return true;
+      const hay = `${item.name} ${item.category} ${item.ingredients_text || ''} ${item.description || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    titleEl.textContent = q
+      ? `${matches.length} Frankie match${matches.length === 1 ? '' : 'es'} for "${ui.search.trim()}"`
+      : `Frankie Types & Menu (${matches.length} rolls)`;
+
+    if (!matches.length) {
+      resultsEl.innerHTML = `<div class="search-empty-msg">No Frankie matches that filter. Try another type tab above.</div>`;
+      return;
+    }
+
+    resultsEl.innerHTML = matches
+      .map((item) => {
+        const qty = getItemQtyInCart(item.id);
+        const btnHtml =
+          qty > 0
+            ? `<div class="stepper-pill"><button type="button" class="stepper-btn js-card-dec" data-id="${item.id}">−</button><span class="stepper-val">${qty}</span><button type="button" class="stepper-btn js-card-inc" data-id="${item.id}">+</button></div>`
+            : `<button type="button" class="btn-add-food js-card-add" data-id="${item.id}" ${item.available_qty <= 0 ? 'disabled' : ''}>+ Add</button>`;
+        return `
+          <div class="search-result-row">
+            <img class="search-res-img" src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.name)}" />
+            <div class="search-res-info">
+              <div class="search-res-name">${escapeHtml(item.name)}</div>
+              <div class="search-res-meta">${escapeHtml(item.category)} • ⏱ ${item.prep_minutes || 10} min • ₹${item.selling_price}</div>
+            </div>
+            <div class="search-res-actions">
+              <button type="button" class="btn-customize js-open-customize" data-id="${item.id}" ${item.available_qty <= 0 ? 'disabled' : ''}>Customize</button>
+              ${btnHtml}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  /* ==================== CART MANAGEMENT ==================== */
+  function getItemQtyInCart(itemId) {
+    return ui.cart
+      .filter((c) => c.menu_item_id === itemId)
+      .reduce((acc, c) => acc + c.quantity, 0);
+  }
+
+  function pulseElement(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.remove('badge-pop');
+    void el.offsetWidth;
+    el.classList.add('badge-pop');
+  }
+
+  function addItemToCart(itemId, qty = 1, spice = ui.profile.defaultSpice || 'Medium', customNote = '') {
+    const item = menuState.items.find((m) => m.id === itemId);
+    if (!item) return;
+
+    const already = getItemQtyInCart(itemId);
+    if (already + qty > item.available_qty) {
+      showToast(`Only ${item.available_qty} ${item.name} available right now`, true);
+      return;
+    }
+
+    const existing = ui.cart.find(
+      (c) => c.menu_item_id === itemId && c.spice_level === spice && c.custom_note === customNote
+    );
+    if (existing) {
+      existing.quantity += qty;
+    } else {
+      ui.cart.push({ menu_item_id: itemId, quantity: qty, spice_level: spice, custom_note: customNote });
+    }
+    saveJsonStorage(STORAGE_CART_KEY, ui.cart);
+    renderSpotlight();
+    renderMenuGrid();
+    renderSearchLivePanel();
+    renderCart();
+    pulseElement('header-cart-badge');
+    pulseElement('cart-total');
+    pulseElement('mobile-bar-total');
+  }
+
+  function adjustCartEntry(idx, delta) {
+    const entry = ui.cart[idx];
+    if (!entry) return;
+    if (delta > 0) {
+      const item = menuState.items.find((m) => m.id === entry.menu_item_id);
+      if (item && getItemQtyInCart(entry.menu_item_id) + 1 > item.available_qty) {
+        showToast(`Only ${item.available_qty} ${item.name} available right now`, true);
+        return;
+      }
+    }
+    entry.quantity += delta;
+    if (entry.quantity <= 0) {
+      ui.cart.splice(idx, 1);
+    }
+    saveJsonStorage(STORAGE_CART_KEY, ui.cart);
+    renderSpotlight();
+    renderMenuGrid();
+    renderSearchLivePanel();
+    renderCart();
+  }
+
+  function decrementLastByItemId(itemId) {
+    for (let i = ui.cart.length - 1; i >= 0; i--) {
+      if (ui.cart[i].menu_item_id === itemId) {
+        adjustCartEntry(i, -1);
+        return;
+      }
+    }
+  }
+
+  /* ==================== RENDERING ==================== */
+  function updateMobileCartBarVisibility() {
+    const mobileBar = document.getElementById('mobile-cart-bar');
+    const drawer = document.getElementById('cart-drawer');
+    if (!mobileBar || !drawer) return;
+    const rect = drawer.getBoundingClientRect();
+    const drawerVisible = rect.width > 0 && rect.top < window.innerHeight - 110 && rect.bottom > 80;
+    mobileBar.classList.toggle('in-tray-view', drawerVisible);
+  }
+
+  function renderAll() {
+    document.getElementById('kitchen-status-text').textContent = menuState.kitchen_status || 'Kitchen Open';
+    document.getElementById('cart-next-token').textContent = `Token #${menuState.next_order_number || 114}`;
+    renderSpotlight();
+    renderMenuGrid();
+    renderSearchLivePanel();
+    renderCart();
+    renderTrackView();
+    renderOrdersView();
+    renderAccountView();
+  }
+
+  function renderMenuGrid() {
+    const list = getFilteredItems();
+
+    const modeTitleMap = {
+      all: 'All Pure Veg & Cheese Frankies',
+      veg: 'Pure Veg Wraps (Classic Potato & Tikki)',
+      cheese: 'Cheese & Malai Paneer Frankies',
+    };
+    const iconTitleMap = {
+      under99: 'Frankies Under ₹99',
+      cheese: 'Cheese Frankies',
+      special: 'Franki Station Special',
+      fast10: '10-Min Quick Grill Frankies',
+      favorites: 'Your Saved Frankies',
+    };
+    document.getElementById('menu-heading').textContent =
+      iconTitleMap[ui.iconFilter] || modeTitleMap[ui.vegCheeseMode] || modeTitleMap.all;
+    document.getElementById('menu-results-summary').textContent =
+      `Showing ${list.length} freshly made Frankie${list.length === 1 ? '' : 's'} (100% Vegetarian)`;
+
+    const grid = document.getElementById('menu-grid');
+    if (!list.length) {
+      grid.innerHTML = `<div style="grid-column:1/-1;background:#fffdf9;border:1px solid #e6d8c5;border-radius:16px;padding:30px;text-align:center;color:#7c6858;">No Frankies match your current Veg/Cheese or search filter. Click <strong>All</strong> above to see every roll!</div>`;
+      return;
+    }
+
+    grid.innerHTML = list
+      .map((item) => {
+        const inCartQty = getItemQtyInCart(item.id);
+        const stockCls = item.available_qty <= 0 ? 'out' : item.available_qty <= 5 ? 'low' : '';
+        const stockText =
+          item.available_qty <= 0
+            ? 'Sold Out'
+            : item.available_qty <= 5
+            ? `Only ${item.available_qty} left`
+            : `${item.available_qty} available`;
+
+        const actionHtml =
+          inCartQty > 0
+            ? `
+              <div class="stepper-pill">
+                <button type="button" class="stepper-btn js-card-dec" data-id="${item.id}">−</button>
+                <span class="stepper-val">${inCartQty}</span>
+                <button type="button" class="stepper-btn js-card-inc" data-id="${item.id}">+</button>
+              </div>
+            `
+            : `<button type="button" class="btn-add-food js-card-add" data-id="${item.id}" ${item.available_qty <= 0 ? 'disabled' : ''}>+ Add</button>`;
+
+        return `
+          <article class="food-card">
+            <div class="food-img-wrap">
+              <img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.name)}" />
+              ${item.is_bestseller ? `<span class="food-bestseller-tag">🔥 Top Selling</span>` : ''}
+              <span class="food-prep-tag">⏱ ${item.prep_minutes || 10} min</span>
+            </div>
+            <div class="food-body">
+              <div class="food-meta-row">
+                <span class="food-cat-wrap">
+                  <span class="veg-symbol" aria-hidden="true"><span></span></span>
+                  <span>${escapeHtml(item.category)}</span>
+                  ${isCheeseItem(item) ? `<span class="cheese-pill-mini">CHEESE</span>` : ''}
+                </span>
+                <span class="stock-badge ${stockCls}">${stockText}</span>
+              </div>
+              <h3 class="food-title">${escapeHtml(item.name)}</h3>
+              <p class="food-desc">${escapeHtml(item.description)}</p>
+              <div class="food-footer">
+                <span class="food-price">₹${item.selling_price}</span>
+                <div class="food-actions">
+                  <button type="button" class="btn-customize js-open-customize" data-id="${item.id}" ${item.available_qty <= 0 ? 'disabled' : ''}>Customize</button>
+                  ${actionHtml}
+                </div>
+              </div>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+  }
+
+  function renderCart() {
+    ui.cart = ui.cart.filter((c) => menuState.items.some((m) => m.id === c.menu_item_id));
+    const totalCount = ui.cart.reduce((acc, c) => acc + c.quantity, 0);
+    document.getElementById('header-cart-badge').textContent = totalCount;
+
+    const container = document.getElementById('cart-items-list');
+    const placeBtn = document.getElementById('btn-place-order');
+    const mobileBar = document.getElementById('mobile-cart-bar');
+
+    if (!ui.cart.length) {
+      container.innerHTML = `
+        <div class="cart-empty">
+          <div class="cart-empty-title">Your tray is empty</div>
+          <div class="cart-empty-sub">Tap "+ Add" on any Pure Veg or Cheese Frankie.</div>
+        </div>
+      `;
+      document.getElementById('cart-subtotal').textContent = '₹0';
+      document.getElementById('cart-gst').textContent = '₹0';
+      document.getElementById('cart-total').textContent = '₹0';
+      placeBtn.disabled = true;
+      mobileBar.classList.add('hidden');
+      return;
+    }
+
+    let subtotal = 0;
+    container.innerHTML = ui.cart
+      .map((entry, idx) => {
+        const item = menuState.items.find((m) => m.id === entry.menu_item_id);
+        const lineTotal = item.selling_price * entry.quantity;
+        subtotal += lineTotal;
+        const metaBits = [entry.spice_level];
+        if (entry.custom_note) metaBits.push(entry.custom_note);
+        return `
+          <div class="cart-row">
+            <div>
+              <div class="cart-row-name">${escapeHtml(item.name)}</div>
+              <div class="cart-row-meta">₹${item.selling_price} • ${escapeHtml(metaBits.join(' • '))}</div>
+            </div>
+            <div class="cart-row-right">
+              <button type="button" class="stepper-btn js-cart-dec" data-idx="${idx}">−</button>
+              <span class="stepper-val">${entry.quantity}</span>
+              <button type="button" class="stepper-btn js-cart-inc" data-idx="${idx}">+</button>
+              <span class="cart-line-total">₹${lineTotal}</span>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const gst = Math.round(subtotal * 0.05);
+    const total = subtotal + gst;
+    document.getElementById('cart-subtotal').textContent = `₹${subtotal}`;
+    document.getElementById('cart-gst').textContent = `₹${gst}`;
+    document.getElementById('cart-total').textContent = `₹${total}`;
+    placeBtn.disabled = false;
+
+    mobileBar.classList.remove('hidden');
+    document.getElementById('mobile-bar-count').textContent = `${totalCount} item${totalCount === 1 ? '' : 's'}`;
+    document.getElementById('mobile-bar-total').textContent = `₹${total}`;
+    updateMobileCartBarVisibility();
+  }
+
+  function stepCheckSvg() {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+  }
+
+  function stepSvg(stepNum) {
+    if (stepNum === 1) {
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>`;
+    }
+    if (stepNum === 2) {
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>`;
+    }
+    if (stepNum === 3) {
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>`;
+    }
+    if (stepNum === 4) {
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>`;
+    }
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>`;
+  }
+
+  function renderTrackView() {
+    const chipsBar = document.getElementById('recent-tokens-bar');
+    const knownNums = Array.from(new Set([...(ui.savedOrderNums || []), ...(myOrders || []).map((o) => o.order_number)])).slice(0, 6);
+    chipsBar.innerHTML = knownNums.length
+      ? `<span style="font-size:12px;font-weight:700;color:#7c6858;">Recent Orders:</span>` +
+        knownNums
+          .map(
+            (n) =>
+              `<button type="button" class="recent-token-chip ${trackedOrder && trackedOrder.order_number === n ? 'active' : ''} js-pick-track" data-order="${n}">#${n}</button>`
+          )
+          .join('')
+      : '';
+
+    const container = document.getElementById('tracker-stage-container');
+    if (!trackedOrder) {
+      if (knownNums.length) {
+        fetchTrackOrder(knownNums[0], { silent: true });
+        return;
+      }
+      container.innerHTML = `<div class="tracker-card" style="text-align:center;color:#7c6858;padding:34px;">Enter an Order # above (e.g. <strong>113</strong>) to track your Frankie live.</div>`;
+      return;
+    }
+
+    const stCls =
+      trackedOrder.status === 'Preparing'
+        ? 'status-preparing'
+        : trackedOrder.status === 'Completed'
+        ? 'status-completed'
+        : 'status-cancelled';
+
+    const curStep = trackedOrder.tracker_step || 1;
+    const isCancelled = trackedOrder.status === 'Cancelled';
+    const segsHtml = [1, 2, 3, 4]
+      .map((segIdx) => {
+        const cls = isCancelled
+          ? ''
+          : segIdx + 1 < curStep
+          ? 'completed'
+          : segIdx + 1 === curStep
+          ? 'active-in'
+          : '';
+        return `<div class="stepper-seg ${cls}"></div>`;
+      })
+      .join('');
+
+    container.innerHTML = `
+      <div class="tracker-card">
+        <div class="tracker-head">
+          <div>
+            <div class="tracker-meta-badges">
+              <span class="order-num-pill">Token #${trackedOrder.order_number}</span>
+              <span class="status-pill ${stCls}">${escapeHtml(trackedOrder.status)}</span>
+              <span style="font-size:12.5px;color:#7c6858;">${escapeHtml(trackedOrder.time_label)} • ${escapeHtml(trackedOrder.order_type)}</span>
+            </div>
+            <h3 class="section-heading">Order Status: Step ${curStep} of 5</h3>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" class="btn-outline" id="btn-refresh-track">↻ Refresh</button>
+            <button type="button" class="btn-primary" id="btn-track-receipt">View Receipt (₹${trackedOrder.total})</button>
+          </div>
+        </div>
+
+        <div class="tracker-info-grid">
+          <div class="tracker-info-box">
+            <div class="tracker-info-lbl">Customer Name</div>
+            <div class="tracker-info-val">${escapeHtml(trackedOrder.customer_name)}</div>
+          </div>
+          <div class="tracker-info-box">
+            <div class="tracker-info-lbl">Frankies Ordered</div>
+            <div class="tracker-info-val">${escapeHtml(trackedOrder.items_summary)}</div>
+          </div>
+          <div class="tracker-info-box">
+            <div class="tracker-info-lbl">Payment Method</div>
+            <div class="tracker-info-val">${escapeHtml(trackedOrder.payment_method)}</div>
+          </div>
+        </div>
+
+        <div class="stepper-wrap">
+          <div class="stepper-track-segments">${segsHtml}</div>
+          ${(trackedOrder.steps || [])
+            .map((st) => {
+              const cls = st.state === 'done' ? 'done' : st.state === 'current' ? 'current' : '';
+              const iconHtml = st.state === 'done' ? stepCheckSvg() : stepSvg(st.step);
+              return `
+                <div class="step-node ${cls}">
+                  <span class="step-circle">${iconHtml}</span>
+                  <span class="step-label">${escapeHtml(st.label)}</span>
+                  <span class="step-sub">${escapeHtml(st.subtitle)}</span>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderOrdersView() {
+    const badge = document.getElementById('nav-orders-count');
+    badge.textContent = myOrders.length;
+    badge.classList.toggle('hidden', myOrders.length === 0);
+
+    const grid = document.getElementById('my-orders-grid');
+    if (!myOrders.length) {
+      grid.innerHTML = `<div class="order-history-card" style="grid-column:1/-1;text-align:center;color:#7c6858;padding:34px;">No orders found yet. Order a fresh Frankie from the Menu or search by Order # above!</div>`;
+      return;
+    }
+
+    grid.innerHTML = myOrders
+      .map((o) => {
+        const stCls =
+          o.status === 'Preparing'
+            ? 'status-preparing'
+            : o.status === 'Completed'
+            ? 'status-completed'
+            : 'status-cancelled';
+        const canShowCancel = o.status !== 'Cancelled' && o.status !== 'Completed';
+        const blockedMsg = ui.cancelBlockedOrders[o.order_number] || '';
+        const blockedHtml = blockedMsg
+          ? `<button type="button" class="order-cancel-blocked-msg js-preparing-track-msg" data-order="${o.order_number}">
+              <span>⏳ ${escapeHtml(blockedMsg)} — Tap here to open Track page</span>
+              <span class="ocb-arrow">Track →</span>
+            </button>`
+          : '';
+        return `
+          <div class="order-history-card">
+            <div class="order-card-top">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="order-num-pill">#${o.order_number}</span>
+                <span class="status-pill ${stCls}">${escapeHtml(o.status)}</span>
+              </div>
+              <strong style="font-size:16px;">₹${o.total}</strong>
+            </div>
+            <div>
+              <div style="font-weight:700;">${escapeHtml(o.customer_name)} • <span style="font-weight:500;color:#7c6858;">${escapeHtml(o.order_type)}</span></div>
+              <div style="font-size:12.5px;color:#4b392c;margin-top:4px;">${escapeHtml(o.items_summary)}</div>
+              <div style="font-size:11.5px;color:#a69282;margin-top:4px;">${escapeHtml(o.order_date)} • ${escapeHtml(o.time_label)} • Step ${o.tracker_step}/5</div>
+            </div>
+            ${blockedHtml}
+            <div class="order-card-actions">
+              <button type="button" class="btn-primary js-track-order-card" data-order="${o.order_number}">Track Live</button>
+              <button type="button" class="btn-outline js-receipt-order-card" data-order="${o.order_number}">Receipt</button>
+              <button type="button" class="btn-outline js-reorder-card" data-order="${o.order_number}">↻ Reorder</button>
+              ${
+                canShowCancel
+                  ? `<button type="button" class="btn-cancel-order js-cancel-order-card" data-order="${o.order_number}">Cancel Order</button>`
+                  : ''
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  /* ==================== RECEIPT & CUSTOMIZE MODALS ==================== */
+  function showReceiptModal(order) {
+    ui.lastReceiptOrder = order;
+    document.getElementById('receipt-modal-title').textContent = `Token #${order.order_number} Receipt`;
+    const linesHtml = (order.items || [])
+      .map((it) => {
+        const extra = [it.spice_level, it.custom_note].filter(Boolean).join(' • ');
+        return `
+          <div class="receipt-line">
+            <span>
+              <strong>${it.quantity}× ${escapeHtml(it.frankie_name)}</strong>
+              ${extra ? `<div style="font-size:11px;color:#7c6858;">${escapeHtml(extra)}</div>` : ''}
+            </span>
+            <strong>₹${it.line_total}</strong>
+          </div>
+        `;
+      })
+      .join('');
+
+    document.getElementById('receipt-paper').innerHTML = `
+      <div class="receipt-brand">🔥 FRANKIE STATION</div>
+      <div class="receipt-token-big">Token #${order.order_number} • ${escapeHtml(order.status)}</div>
+      <div class="receipt-meta">${escapeHtml(order.customer_name)} • ${escapeHtml(order.order_type)}</div>
+      <div class="receipt-meta">${escapeHtml(order.time_label)} • ${escapeHtml(order.payment_method)}</div>
+      ${order.table_or_note ? `<div class="receipt-meta">Note: ${escapeHtml(order.table_or_note)}</div>` : ''}
+      <div class="receipt-items-box">${linesHtml}</div>
+      <div class="receipt-line receipt-line-muted">
+        <span>Subtotal</span>
+        <span>₹${order.subtotal}</span>
+      </div>
+      <div class="receipt-line receipt-line-muted">
+        <span>GST (5%)</span>
+        <span>₹${order.gst}</span>
+      </div>
+      <div class="receipt-divider"></div>
+      <div class="receipt-grand">
+        <span>Grand Total</span>
+        <span>₹${order.total}</span>
+      </div>
+    `;
+    openModal('modal-receipt');
+  }
+
+  function openCustomizeModal(itemId) {
+    const item = menuState.items.find((m) => m.id === itemId);
+    if (!item) return;
+
+    ui.modItemId = item.id;
+    ui.modQty = 1;
+    ui.modSpice = ui.profile.defaultSpice || (item.spice_tag === 'Spicy' ? 'Extra Spicy' : item.spice_tag || 'Medium');
+    ui.modPrefs = [];
+
+    document.getElementById('cust-modal-title').textContent = `Customize ${item.name}`;
+    document.getElementById('mod-item-img').src = item.image_url;
+    document.getElementById('mod-item-img').alt = item.name;
+    document.getElementById('mod-item-name').textContent = item.name;
+    document.getElementById('mod-item-price').textContent = `₹${item.selling_price}`;
+    document.getElementById('mod-item-desc').textContent = item.ingredients_text || item.description;
+    document.getElementById('mod-custom-note').value = '';
+    document.getElementById('mod-qty-val').textContent = '1';
+    document.getElementById('mod-add-btn').textContent = `Add to Cart — ₹${item.selling_price}`;
+
+    document.querySelectorAll('#mod-spice-pills .spice-pill').forEach((p) => {
+      p.classList.toggle('active', p.dataset.spice === ui.modSpice);
+    });
+    document.querySelectorAll('#mod-pref-chips .pref-chip').forEach((c) => c.classList.remove('active'));
+    openModal('modal-customize');
+  }
+
+  /* ==================== API CALLS ==================== */
+  function handleUnauthorizedResponse(res) {
+    if (res && res.status === 401) {
+      window.location.href = '/login/';
+      return true;
+    }
+    return false;
+  }
+
+  async function fetchTrackOrder(orderNum, { silent = false } = {}) {
+    try {
+      const res = await fetch(`/api/orders/${orderNum}/`);
+      if (handleUnauthorizedResponse(res)) return;
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        if (!silent) showToast(data.error || `Order #${orderNum} not found`, true);
+        return;
+      }
+      trackedOrder = data.order;
+      document.getElementById('track-order-input').value = trackedOrder.order_number;
+      if (!ui.savedOrderNums.includes(trackedOrder.order_number)) {
+        ui.savedOrderNums = [trackedOrder.order_number, ...ui.savedOrderNums].slice(0, 20);
+        saveJsonStorage(STORAGE_ORDER_NUMS_KEY, ui.savedOrderNums);
+      }
+      renderTrackView();
+    } catch {
+      if (!silent) showToast('Could not fetch order status', true);
+    }
+  }
+
+  async function refreshOrdersLookup(q = '') {
+    const numsParam = (ui.savedOrderNums || []).join(',');
+    try {
+      const res = await fetch(`/api/orders/lookup/?q=${encodeURIComponent(q)}&numbers=${encodeURIComponent(numsParam)}`);
+      if (handleUnauthorizedResponse(res)) return;
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        myOrders = data.orders || [];
+        renderOrdersView();
+        renderAccountView();
+      }
+    } catch {
+      // Ignore network hiccup
+    }
+  }
+
+  /* ==================== EVENT BINDING ==================== */
+  function bindEvents() {
+    document.querySelectorAll('.top-nav-btn, .mbn-btn[data-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+    document.querySelector('[data-nav="menu"]').addEventListener('click', (e) => {
+      e.preventDefault();
+      switchTab('menu');
+    });
+
+    document.getElementById('btn-open-account').addEventListener('click', () => switchTab('account'));
+    document.getElementById('btn-header-cart').addEventListener('click', () => {
+      switchTab('menu');
+      document.getElementById('cart-drawer').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    document.getElementById('btn-mobile-view-cart').addEventListener('click', () => {
+      document.getElementById('btn-place-order').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(updateMobileCartBarVisibility, 350);
+    });
+
+    // Service Folder Tabs
+    document.querySelectorAll('.service-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const svc = tab.dataset.service;
+        document.querySelectorAll('.service-tab').forEach((t) => t.classList.toggle('active', t === tab));
+        if (svc === 'menu') {
+          setVegCheeseMode('all');
+          setIconFilter('all');
+        } else if (svc === 'fast10') {
+          setIconFilter('fast10');
+          ui.spotlightTab = 'fast10';
+          document.querySelectorAll('#spotlight-switcher .seg-btn').forEach((b) =>
+            b.classList.toggle('active', b.dataset.spot === 'fast10')
+          );
+          renderSpotlight();
+        } else if (svc === 'dinein') {
+          ui.orderType = 'Dine-In / Stall';
+          document.querySelectorAll('.order-type-btn').forEach((b) =>
+            b.classList.toggle('active', b.dataset.type === 'Dine-In / Stall')
+          );
+          document.getElementById('cart-drawer').scrollIntoView({ behavior: 'smooth', block: 'start' });
+          showToast('Order tray set to Dine-In / Stall');
+        } else if (svc === 'track') {
+          switchTab('track');
+        }
+      });
+    });
+
+    document.querySelectorAll('.mbn-btn[data-service-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        switchTab('menu');
+        setIconFilter('fast10');
+      });
+    });
+
+    // Search Input + Interactive Frankie Types Live Panel
+    const searchInputEl = document.getElementById('menu-search');
+    function openSearchPanel() {
+      ui.searchOpen = true;
+      renderSearchLivePanel();
+    }
+    searchInputEl.addEventListener('focus', openSearchPanel);
+    document.getElementById('search-pill-box').addEventListener('click', () => {
+      openSearchPanel();
+      searchInputEl.focus();
+    });
+    searchInputEl.addEventListener('input', (e) => {
+      ui.search = e.target.value;
+      ui.searchOpen = true;
+      const box = document.getElementById('search-pill-box');
+      if (box) box.classList.toggle('has-value', Boolean(ui.search.trim()));
+      renderSearchLivePanel();
+      renderMenuGrid();
+    });
+    document.getElementById('btn-close-search').addEventListener('click', () => {
+      ui.searchOpen = false;
+      ui.search = '';
+      ui.searchType = 'all';
+      searchInputEl.value = '';
+      const box = document.getElementById('search-pill-box');
+      if (box) box.classList.remove('has-value');
+      document.querySelectorAll('#search-type-chips .stype-chip').forEach((c) => c.classList.toggle('active', c.dataset.stype === 'all'));
+      renderSearchLivePanel();
+      renderMenuGrid();
+    });
+    document.getElementById('search-type-chips').addEventListener('click', (e) => {
+      const chip = e.target.closest('.stype-chip');
+      if (!chip) return;
+      ui.searchType = chip.dataset.stype;
+      document.querySelectorAll('#search-type-chips .stype-chip').forEach((c) => c.classList.toggle('active', c === chip));
+      renderSearchLivePanel();
+    });
+
+    window.addEventListener('scroll', updateMobileCartBarVisibility, { passive: true });
+    window.addEventListener('resize', updateMobileCartBarVisibility, { passive: true });
+
+    // Switchable VEG <-> CHEESE Toggle Widget (No Non-Veg)
+    function resetIconFilterForSwitch() {
+      if (ui.iconFilter !== 'all') {
+        ui.iconFilter = 'all';
+        document.querySelectorAll('#menu-category-pills .icon-filter-btn').forEach((b) => {
+          b.classList.toggle('active', b.dataset.filter === 'all');
+        });
+      }
+    }
+
+    document.querySelectorAll('.vc-label-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetMode = btn.dataset.vc; // 'veg' or 'cheese'
+        resetIconFilterForSwitch();
+        setVegCheeseMode(ui.vegCheeseMode === targetMode ? 'all' : targetMode);
+      });
+    });
+    document.getElementById('btn-vc-cycle').addEventListener('click', () => {
+      const next = ui.vegCheeseMode === 'all' ? 'veg' : ui.vegCheeseMode === 'veg' ? 'cheese' : 'all';
+      resetIconFilterForSwitch();
+      setVegCheeseMode(next);
+    });
+
+    // Icon Filter Strip
+    document.getElementById('menu-category-pills').addEventListener('click', (e) => {
+      const btn = e.target.closest('.icon-filter-btn[data-filter]');
+      if (!btn) return;
+      const key = btn.dataset.filter;
+      setVegCheeseMode(key === 'cheese' ? 'cheese' : 'all');
+      setIconFilter(key, { scrollToMenu: true });
+    });
+
+    // Hero Quick Track & Deal Mini-Cards
+    document.getElementById('form-hero-track').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = document.getElementById('hero-track-input').value.trim();
+      if (!val) return;
+      switchTab('track');
+      fetchTrackOrder(Number(val));
+    });
+
+    document.querySelectorAll('.deal-mini-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        const d = card.dataset.deal;
+        if (d === 'under99') {
+          setVegCheeseMode('all');
+          setIconFilter('under99', { scrollToMenu: true });
+        } else if (d === 'cheese') {
+          setVegCheeseMode('cheese');
+          setIconFilter('cheese', { scrollToMenu: true });
+        } else if (d === 'veg') {
+          setVegCheeseMode('veg');
+          setIconFilter('all', { scrollToMenu: true });
+        } else if (d === 'track113') {
+          switchTab('track');
+          fetchTrackOrder(113);
+        }
+      });
+    });
+
+    // Segmented Switcher: TOP SELLING / FOOD IN 10 MINS
+    document.getElementById('spotlight-switcher').addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn[data-spot]');
+      if (!btn) return;
+      ui.spotlightTab = btn.dataset.spot;
+      document.querySelectorAll('#spotlight-switcher .seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      renderSpotlight();
+    });
+
+    // Cart & Checkout Controls
+    document.querySelectorAll('.order-type-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.orderType = btn.dataset.type;
+        document.querySelectorAll('.order-type-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    document.getElementById('btn-clear-cart').addEventListener('click', () => {
+      ui.cart = [];
+      saveJsonStorage(STORAGE_CART_KEY, ui.cart);
+      renderMenuGrid();
+      renderCart();
+    });
+
+    // Place Order
+    document.getElementById('btn-place-order').addEventListener('click', async () => {
+      if (!ui.cart.length) return;
+      const custName = document.getElementById('cust-name').value.trim();
+      if (!custName) {
+        showToast('Please enter your name for your order token!', true);
+        document.getElementById('cust-name').focus();
+        return;
+      }
+      const phone = document.getElementById('cust-phone').value.trim();
+      const note = document.getElementById('cust-note').value.trim();
+      const payment = document.getElementById('cust-payment').value;
+      persistProfile({ name: custName, phone, defaultPayment: payment });
+
+      const placeBtn = document.getElementById('btn-place-order');
+      placeBtn.disabled = true;
+      placeBtn.textContent = 'Placing Order...';
+
+      try {
+        const res = await fetch('/api/orders/place/', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': getCookie('csrftoken'),
+          },
+          body: JSON.stringify({
+            items: ui.cart,
+            customer_name: custName,
+            customer_phone: phone,
+            table_or_note: note,
+            order_type: ui.orderType,
+            payment_method: payment,
+          }),
+        });
+        if (handleUnauthorizedResponse(res)) return;
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'Could not place order');
+        }
+
+        ui.cart = [];
+        saveJsonStorage(STORAGE_CART_KEY, ui.cart);
+        document.getElementById('cust-note').value = ui.profile.note || '';
+        menuState = data.menu || menuState;
+        trackedOrder = data.order;
+
+        ui.savedOrderNums = [data.order.order_number, ...(ui.savedOrderNums || [])]
+          .filter((v, idx, arr) => arr.indexOf(v) === idx)
+          .slice(0, 20);
+        saveJsonStorage(STORAGE_ORDER_NUMS_KEY, ui.savedOrderNums);
+
+        myOrders = [data.order, ...(myOrders || []).filter((o) => o.order_number !== data.order.order_number)];
+        renderAll();
+        showReceiptModal(data.order);
+        if (ui.settings.alerts && typeof navigator.vibrate === 'function') {
+          try {
+            navigator.vibrate(25);
+          } catch {
+            // Ignore vibration restrictions
+          }
+        }
+        showToast(`Order #${data.order.order_number} confirmed!`);
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        placeBtn.textContent = 'Place Order & Get Token →';
+        renderCart();
+      }
+    });
+
+    // Account / Profile View Controls
+    document.getElementById('btn-account-back').addEventListener('click', () => switchTab('menu'));
+    document.getElementById('btn-account-help').addEventListener('click', () => openModal('modal-help'));
+    document.getElementById('btn-acc-scroll-settings').addEventListener('click', () => {
+      const sec = document.getElementById('acc-settings-section');
+      if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    document.getElementById('btn-browse-past-orders').addEventListener('click', () => switchTab('orders'));
+
+    // Live Location Header & Modal Controls
+    function openLocationModal() {
+      const inp = document.getElementById('loc-manual-input');
+      if (inp) inp.value = ui.location.label || '';
+      renderLocationUI();
+      openModal('modal-location');
+    }
+    document.getElementById('btn-live-location').addEventListener('click', openLocationModal);
+    document.getElementById('row-acc-location').addEventListener('click', openLocationModal);
+    document.getElementById('btn-detect-gps').addEventListener('click', detectLiveLocation);
+    document.getElementById('form-manual-location').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = document.getElementById('loc-manual-input').value.trim();
+      if (!val) {
+        showToast('Enter your area, street, or table note first', true);
+        document.getElementById('loc-manual-input').focus();
+        return;
+      }
+      saveLocation({ title: val, label: val, lat: null, lon: null, accuracy: null, source: 'manual' });
+      closeModal('modal-location');
+      showToast(`Location saved: ${val}`);
+    });
+    document.querySelectorAll('.js-loc-preset').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.dataset.loc;
+        saveLocation({ title: val, label: val, lat: null, lon: null, accuracy: null, source: 'manual' });
+        closeModal('modal-location');
+        showToast(`Location saved: ${val}`);
+      });
+    });
+
+    // App Settings Rows inside Account
+    document.getElementById('row-set-ordertype').addEventListener('click', () => {
+      const next = ui.settings.defaultOrderType === 'Takeaway / Parcel' ? 'Dine-In / Stall' : 'Takeaway / Parcel';
+      persistSettings({ defaultOrderType: next });
+      showToast(`Default order type: ${next}`);
+    });
+    document.getElementById('row-set-autorefresh').addEventListener('click', () => {
+      const next = !ui.settings.autoRefresh;
+      persistSettings({ autoRefresh: next });
+      showToast(next ? 'Auto-refresh live tracker enabled (5s)' : 'Auto-refresh live tracker paused');
+    });
+    document.getElementById('row-set-vibration').addEventListener('click', () => {
+      const next = !ui.settings.alerts;
+      persistSettings({ alerts: next });
+      showToast(next ? 'Order alerts enabled' : 'Order alerts muted');
+    });
+
+    function openProfilePage() {
+      document.getElementById('prof-input-name').value = ui.profile.name || '';
+      document.getElementById('prof-input-phone').value = ui.profile.phone || '';
+      document.getElementById('prof-input-email').value = ui.profile.email || '';
+      document.getElementById('prof-input-dob').value = ui.profile.dob || '';
+      document.getElementById('prof-input-anniversary').value = ui.profile.anniversary || '';
+      document.getElementById('prof-input-gender').value = ui.profile.gender || '';
+      document.getElementById('prof-input-note').value = ui.profile.note || '';
+      syncProfileToCheckout();
+      switchTab('profile');
+    }
+
+    document.getElementById('btn-toggle-edit-profile').addEventListener('click', openProfilePage);
+    document.getElementById('btn-profile-back').addEventListener('click', () => switchTab('account'));
+    document.getElementById('prof-avatar-edit-btn').addEventListener('click', () => {
+      document.getElementById('prof-input-name').focus();
+    });
+    document.getElementById('btn-clear-prof-name').addEventListener('click', () => {
+      const el = document.getElementById('prof-input-name');
+      el.value = '';
+      el.focus();
+    });
+    document.getElementById('btn-focus-prof-phone').addEventListener('click', () => {
+      document.getElementById('prof-input-phone').focus();
+    });
+    document.getElementById('btn-focus-prof-email').addEventListener('click', () => {
+      document.getElementById('prof-input-email').focus();
+    });
+    document.getElementById('form-profile-page').addEventListener('submit', (e) => {
+      e.preventDefault();
+      persistProfile({
+        name: document.getElementById('prof-input-name').value.trim(),
+        phone: document.getElementById('prof-input-phone').value.trim(),
+        email: document.getElementById('prof-input-email').value.trim(),
+        dob: document.getElementById('prof-input-dob').value || '',
+        anniversary: document.getElementById('prof-input-anniversary').value || '',
+        gender: document.getElementById('prof-input-gender').value || '',
+        note: document.getElementById('prof-input-note').value.trim(),
+      });
+      document.getElementById('cust-name').value = ui.profile.name;
+      document.getElementById('cust-phone').value = ui.profile.phone;
+      document.getElementById('cust-note').value = ui.profile.note;
+      switchTab('account');
+      showToast('Profile details saved!');
+    });
+
+    document.getElementById('tile-acc-tracker').addEventListener('click', () => switchTab('track'));
+    document.getElementById('tile-acc-payment').addEventListener('click', () => {
+      const idx = PAYMENT_METHODS.indexOf(ui.profile.defaultPayment);
+      const nextPay = PAYMENT_METHODS[(idx + 1) % PAYMENT_METHODS.length];
+      persistProfile({ defaultPayment: nextPay });
+      showToast(`Default payment set to ${nextPay}`);
+    });
+    document.getElementById('tile-acc-spice').addEventListener('click', () => {
+      const idx = SPICE_LEVELS.indexOf(ui.profile.defaultSpice);
+      const nextSpice = SPICE_LEVELS[(idx + 1) % SPICE_LEVELS.length];
+      persistProfile({ defaultSpice: nextSpice });
+      showToast(`Default spice set to ${nextSpice}`);
+    });
+    document.getElementById('tile-acc-edit').addEventListener('click', openProfilePage);
+
+    // Preferences & Appearance Sheet Modals
+    function syncPreferencesModal() {
+      document.querySelectorAll('.js-pref-spice').forEach((p) =>
+        p.classList.toggle('active', p.dataset.spice === (ui.profile.defaultSpice || 'Medium'))
+      );
+      document.querySelectorAll('.js-pref-pay').forEach((p) =>
+        p.classList.toggle('active', p.dataset.pay === (ui.profile.defaultPayment || PAYMENT_METHODS[0]))
+      );
+      document.querySelectorAll('.js-pref-vc').forEach((p) =>
+        p.classList.toggle('active', p.dataset.vc === ui.vegCheeseMode)
+      );
+    }
+
+    document.getElementById('row-acc-manage-prefs').addEventListener('click', () => {
+      syncPreferencesModal();
+      openModal('modal-preferences');
+    });
+    document.getElementById('row-acc-payment-row').addEventListener('click', () => {
+      syncPreferencesModal();
+      openModal('modal-preferences');
+    });
+    document.querySelectorAll('.js-pref-spice').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        persistProfile({ defaultSpice: btn.dataset.spice });
+        syncPreferencesModal();
+        showToast(`Default spice set to ${btn.dataset.spice}`);
+      });
+    });
+    document.querySelectorAll('.js-pref-pay').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        persistProfile({ defaultPayment: btn.dataset.pay });
+        syncPreferencesModal();
+        showToast(`Default payment set to ${btn.dataset.pay}`);
+      });
+    });
+    document.querySelectorAll('.js-pref-vc').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setVegCheeseMode(btn.dataset.vc);
+        syncPreferencesModal();
+      });
+    });
+
+    document.getElementById('row-acc-appearance').addEventListener('click', () => {
+      ui.pendingTheme = ui.theme;
+      document.querySelectorAll('.appearance-radio-row[data-theme-opt]').forEach((row) => {
+        row.classList.toggle('active', row.dataset.themeOpt === ui.pendingTheme);
+      });
+      openModal('modal-appearance');
+    });
+    document.querySelectorAll('.appearance-radio-row[data-theme-opt]').forEach((row) => {
+      row.addEventListener('click', () => {
+        ui.pendingTheme = row.dataset.themeOpt;
+        document.querySelectorAll('.appearance-radio-row[data-theme-opt]').forEach((r) => {
+          r.classList.toggle('active', r === row);
+        });
+      });
+    });
+    document.getElementById('btn-save-appearance').addEventListener('click', () => {
+      applyTheme(ui.pendingTheme, true);
+      closeModal('modal-appearance');
+      showToast('Appearance preference saved');
+    });
+
+    // "More" Card Controls
+    function renderFeedbackHistory() {
+      const listEl = document.getElementById('fb-history-list');
+      const secEl = document.getElementById('fb-history-section');
+      if (!listEl || !secEl) return;
+      if (!ui.feedbackList.length) {
+        secEl.classList.add('hidden');
+        listEl.innerHTML = '';
+        return;
+      }
+      secEl.classList.remove('hidden');
+      listEl.innerHTML = ui.feedbackList
+        .map(
+          (f) => `
+          <div class="fb-history-item">
+            <div style="font-weight:800;color:#d97706;">${'★'.repeat(f.rating)}${'☆'.repeat(5 - f.rating)} <span style="font-weight:600;color:#7c6858;font-size:11px;margin-left:6px;">${escapeHtml(f.date || '')}</span></div>
+            <div style="margin-top:3px;">${escapeHtml(f.comment || 'No comment added')}</div>
+          </div>
+        `
+        )
+        .join('');
+    }
+
+    document.getElementById('row-more-your-feedback').addEventListener('click', () => {
+      document.getElementById('feedback-modal-title').textContent = 'Send Feedback';
+      renderFeedbackHistory();
+      openModal('modal-feedback');
+    });
+    document.querySelectorAll('.fb-star-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.fbRating = Number(btn.dataset.star || 5);
+        document.querySelectorAll('.fb-star-btn').forEach((b) => {
+          b.classList.toggle('active', Number(b.dataset.star) <= ui.fbRating);
+        });
+      });
+    });
+    document.getElementById('form-feedback').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const comment = document.getElementById('fb-comment-input').value.trim();
+      const entry = {
+        rating: ui.fbRating || 5,
+        comment: comment || 'Great Frankie & fast service!',
+        date: new Date().toLocaleDateString(),
+      };
+      ui.feedbackList = [entry, ...(ui.feedbackList || [])].slice(0, 15);
+      saveJsonStorage(STORAGE_FEEDBACK_KEY, ui.feedbackList);
+      document.getElementById('fb-comment-input').value = '';
+      renderFeedbackHistory();
+      renderAccountView();
+      closeModal('modal-feedback');
+      showToast('Thank you for your feedback!');
+    });
+
+    document.getElementById('row-more-about').addEventListener('click', () => openModal('modal-about'));
+    document.getElementById('row-more-accessibility').addEventListener('click', () => {
+      applyAccessibilityUI();
+      openModal('modal-accessibility');
+    });
+    document.getElementById('row-a11y-largetext').addEventListener('click', () => {
+      persistSettings({ largeText: !ui.settings.largeText });
+    });
+    document.getElementById('row-a11y-reducedmotion').addEventListener('click', () => {
+      persistSettings({ reducedMotion: !ui.settings.reducedMotion });
+    });
+    document.getElementById('row-more-logout').addEventListener('click', () => {
+      if (typeof window.frankieCustomerLogout === 'function') {
+        window.frankieCustomerLogout();
+        return;
+      }
+      ui.cart = [];
+      saveJsonStorage(STORAGE_CART_KEY, []);
+      persistProfile({
+        name: '',
+        phone: '',
+        email: '',
+        dob: '',
+        anniversary: '',
+        gender: '',
+        note: '',
+      });
+      document.getElementById('cust-name').value = '';
+      document.getElementById('cust-phone').value = '';
+      document.getElementById('cust-note').value = '';
+      renderAll();
+      switchTab('menu');
+      showToast('Signed out of customer session');
+    });
+
+    document.getElementById('acc-club-card').addEventListener('click', () => openModal('modal-help'));
+    document.getElementById('row-acc-vc-mode').addEventListener('click', () => {
+      const next = ui.vegCheeseMode === 'all' ? 'veg' : ui.vegCheeseMode === 'veg' ? 'cheese' : 'all';
+      setVegCheeseMode(next);
+      const lbl = next === 'veg' ? 'Veg Only' : next === 'cheese' ? 'Cheese Only' : 'All (Veg + Cheese)';
+      showToast(`Menu filter switched to ${lbl}`);
+    });
+    document.getElementById('row-acc-orders').addEventListener('click', () => switchTab('orders'));
+    document.getElementById('row-acc-favorites').addEventListener('click', () => {
+      switchTab('menu');
+      setVegCheeseMode('all');
+      setIconFilter('favorites');
+    });
+    document.getElementById('row-acc-kitchen').addEventListener('click', () => openModal('modal-help'));
+    document.getElementById('row-acc-veg-info').addEventListener('click', () => openModal('modal-help'));
+    document.getElementById('row-acc-reset-prefs').addEventListener('click', () => {
+      ui.cart = [];
+      ui.favorites = [];
+      saveJsonStorage(STORAGE_CART_KEY, []);
+      saveJsonStorage(STORAGE_FAV_KEY, []);
+      saveJsonStorage(STORAGE_SETTINGS_KEY, {});
+      saveJsonStorage(STORAGE_LOCATION_KEY, {});
+      ui.settings = {
+        defaultOrderType: 'Takeaway / Parcel',
+        autoRefresh: true,
+        alerts: true,
+        largeText: false,
+        reducedMotion: false,
+      };
+      ui.orderType = 'Takeaway / Parcel';
+      ui.location = { title: 'Frankie Station', label: '', lat: null, lon: null, accuracy: null, source: '' };
+      ui.feedbackList = [];
+      saveJsonStorage(STORAGE_FEEDBACK_KEY, []);
+      applyTheme('beige', true);
+      persistProfile({
+        name: '',
+        phone: '',
+        email: '',
+        dob: '',
+        anniversary: '',
+        gender: '',
+        note: '',
+        defaultPayment: PAYMENT_METHODS[0],
+        defaultSpice: 'Medium',
+      });
+      document.getElementById('cust-name').value = '';
+      document.getElementById('cust-phone').value = '';
+      document.getElementById('cust-note').value = '';
+      syncSettingsUI();
+      renderLocationUI();
+      renderAll();
+      showToast('Saved app preferences & location cleared');
+    });
+
+    // Customize Modal Controls
+    document.getElementById('mod-spice-pills').addEventListener('click', (e) => {
+      const pill = e.target.closest('.spice-pill');
+      if (!pill) return;
+      ui.modSpice = pill.dataset.spice;
+      document.querySelectorAll('#mod-spice-pills .spice-pill').forEach((p) => p.classList.toggle('active', p === pill));
+    });
+    document.getElementById('mod-pref-chips').addEventListener('click', (e) => {
+      const chip = e.target.closest('.pref-chip');
+      if (!chip) return;
+      const pref = chip.dataset.pref;
+      if (ui.modPrefs.includes(pref)) {
+        ui.modPrefs = ui.modPrefs.filter((p) => p !== pref);
+        chip.classList.remove('active');
+      } else {
+        ui.modPrefs.push(pref);
+        chip.classList.add('active');
+      }
+    });
+    document.getElementById('mod-qty-dec').addEventListener('click', () => {
+      ui.modQty = Math.max(1, ui.modQty - 1);
+      const item = menuState.items.find((m) => m.id === ui.modItemId);
+      document.getElementById('mod-qty-val').textContent = ui.modQty;
+      if (item) document.getElementById('mod-add-btn').textContent = `Add to Cart — ₹${item.selling_price * ui.modQty}`;
+    });
+    document.getElementById('mod-qty-inc').addEventListener('click', () => {
+      const item = menuState.items.find((m) => m.id === ui.modItemId);
+      if (item && getItemQtyInCart(item.id) + ui.modQty + 1 > item.available_qty) {
+        showToast(`Only ${item.available_qty} available right now`, true);
+        return;
+      }
+      ui.modQty += 1;
+      document.getElementById('mod-qty-val').textContent = ui.modQty;
+      if (item) document.getElementById('mod-add-btn').textContent = `Add to Cart — ₹${item.selling_price * ui.modQty}`;
+    });
+    document.getElementById('form-customize').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const customText = document.getElementById('mod-custom-note').value.trim();
+      const combinedNote = [...ui.modPrefs, customText].filter(Boolean).join(', ');
+      addItemToCart(ui.modItemId, ui.modQty, ui.modSpice, combinedNote);
+      closeModal('modal-customize');
+      showToast('Added customized Frankie to tray');
+    });
+
+    // Receipt Modal Buttons
+    document.getElementById('btn-print-receipt').addEventListener('click', () => window.print());
+    document.getElementById('btn-receipt-track').addEventListener('click', () => {
+      closeModal('modal-receipt');
+      if (ui.lastReceiptOrder) {
+        trackedOrder = ui.lastReceiptOrder;
+        switchTab('track');
+      }
+    });
+
+    // Track Search & Orders Search
+    document.getElementById('form-track-lookup').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const num = document.getElementById('track-order-input').value.trim();
+      if (num) fetchTrackOrder(Number(num));
+    });
+    document.getElementById('form-orders-search').addEventListener('submit', (e) => {
+      e.preventDefault();
+      refreshOrdersLookup(document.getElementById('orders-search-input').value.trim());
+    });
+
+    // Close Modal Buttons
+    document.querySelectorAll('[data-close]').forEach((btn) => {
+      btn.addEventListener('click', () => closeModal(btn.dataset.close));
+    });
+
+    // Delegated Clicks
+    document.addEventListener('click', (e) => {
+      const target = e.target;
+
+      const favBtn = target.closest('.js-toggle-fav');
+      if (favBtn) {
+        const fid = Number(favBtn.dataset.id);
+        if (ui.favorites.includes(fid)) {
+          ui.favorites = ui.favorites.filter((x) => x !== fid);
+        } else {
+          ui.favorites.push(fid);
+        }
+        saveJsonStorage(STORAGE_FAV_KEY, ui.favorites);
+        renderSpotlight();
+        renderAccountView();
+        if (ui.iconFilter === 'favorites') renderMenuGrid();
+        return;
+      }
+
+      const addCard = target.closest('.js-card-add');
+      if (addCard) {
+        addItemToCart(Number(addCard.dataset.id), 1, ui.profile.defaultSpice || 'Medium', '');
+        return;
+      }
+      const incCard = target.closest('.js-card-inc');
+      if (incCard) {
+        addItemToCart(Number(incCard.dataset.id), 1, ui.profile.defaultSpice || 'Medium', '');
+        return;
+      }
+      const decCard = target.closest('.js-card-dec');
+      if (decCard) {
+        decrementLastByItemId(Number(decCard.dataset.id));
+        return;
+      }
+      const custBtn = target.closest('.js-open-customize');
+      if (custBtn) {
+        openCustomizeModal(Number(custBtn.dataset.id));
+        return;
+      }
+      const cartInc = target.closest('.js-cart-inc');
+      if (cartInc) {
+        adjustCartEntry(Number(cartInc.dataset.idx), 1);
+        return;
+      }
+      const cartDec = target.closest('.js-cart-dec');
+      if (cartDec) {
+        adjustCartEntry(Number(cartDec.dataset.idx), -1);
+        return;
+      }
+      const pickTrack = target.closest('.js-pick-track');
+      if (pickTrack) {
+        fetchTrackOrder(Number(pickTrack.dataset.order));
+        return;
+      }
+      if (target.closest('#btn-refresh-track') && trackedOrder) {
+        fetchTrackOrder(trackedOrder.order_number);
+        return;
+      }
+      if (target.closest('#btn-track-receipt') && trackedOrder) {
+        showReceiptModal(trackedOrder);
+        return;
+      }
+      const trackOrd = target.closest('.js-track-order-card');
+      if (trackOrd) {
+        switchTab('track');
+        fetchTrackOrder(Number(trackOrd.dataset.order));
+        return;
+      }
+      const recOrd = target.closest('.js-receipt-order-card');
+      if (recOrd) {
+        const ord = myOrders.find((o) => o.order_number === Number(recOrd.dataset.order));
+        if (ord) showReceiptModal(ord);
+        return;
+      }
+      const reord = target.closest('.js-reorder-card');
+      if (reord) {
+        const ord = myOrders.find((o) => o.order_number === Number(reord.dataset.order));
+        if (ord && ord.items) {
+          ord.items.forEach((it) => {
+            if (it.menu_item_id) {
+              addItemToCart(it.menu_item_id, it.quantity, it.spice_level || 'Medium', it.custom_note || '');
+            }
+          });
+          switchTab('menu');
+          showToast(`Added items from Order #${ord.order_number} to tray!`);
+        }
+        return;
+      }
+      const prepTrackMsg = target.closest('.js-preparing-track-msg');
+      if (prepTrackMsg) {
+        const ordNum = Number(prepTrackMsg.dataset.order);
+        switchTab('track');
+        fetchTrackOrder(ordNum);
+        return;
+      }
+      const cancelBtn = target.closest('.js-cancel-order-card');
+      if (cancelBtn) {
+        handleCancelOrderClick(cancelBtn);
+      }
+    });
+  }
+
+  function goToTrackOrder(orderNum) {
+    switchTab('track');
+    fetchTrackOrder(orderNum);
+  }
+
+  async function handleCancelOrderClick(cancelBtn) {
+    const orderNum = Number(cancelBtn.dataset.order);
+    if (!orderNum || cancelBtn.disabled) return;
+    const origText = cancelBtn.textContent;
+    cancelBtn.disabled = true;
+    cancelBtn.textContent = 'Cancelling...';
+
+    try {
+      const res = await fetch(`/api/orders/${orderNum}/cancel/`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRFToken': getCookie('csrftoken'),
+        },
+        body: '{}',
+      });
+      if (handleUnauthorizedResponse(res)) return;
+      const data = await res.json();
+
+      if (data.order) {
+        myOrders = (myOrders || []).map((o) => (o.order_number === orderNum ? data.order : o));
+        if (trackedOrder && trackedOrder.order_number === orderNum) {
+          trackedOrder = data.order;
+        }
+      }
+
+      if (!res.ok || !data.ok) {
+        if (res.status === 409 || data.code === 'order_preparing') {
+          const prepText = data.error || 'Order is preparing';
+          ui.cancelBlockedOrders[orderNum] = prepText;
+          renderOrdersView();
+          renderTrackView();
+          showToast(`${prepText} — Tap here to track Order #${orderNum} →`, false, {
+            variant: 'warning',
+            duration: 6500,
+            onClick: () => goToTrackOrder(orderNum),
+          });
+          return;
+        }
+        throw new Error(data.error || `Could not cancel Order #${orderNum}`);
+      }
+
+      delete ui.cancelBlockedOrders[orderNum];
+      if (data.menu) {
+        menuState = data.menu;
+      }
+      renderAll();
+      showToast(`Order #${orderNum} cancelled.`);
+    } catch (err) {
+      showToast(err.message || `Could not cancel Order #${orderNum}`, true);
+    } finally {
+      cancelBtn.disabled = false;
+      cancelBtn.textContent = origText;
+    }
+  }
+
+  function startMicroAnimations() {
+    // 1. Zomato-style rotating animated search suggestions
+    const words = [
+      'Veg Aloo Frankie',
+      'Schezwan Paneer',
+      'Cheese Overload',
+      'Station Special',
+      'Tandoori Tikki',
+    ];
+    let wordIdx = 0;
+    const hintEl = document.getElementById('search-anim-hint');
+    const wordEl = document.getElementById('search-anim-word');
+    if (wordEl) {
+      wordEl.textContent = words[0];
+      setInterval(() => {
+        if (ui.search.trim()) return;
+        wordIdx = (wordIdx + 1) % words.length;
+        wordEl.textContent = words[wordIdx];
+        if (hintEl) {
+          hintEl.classList.remove('is-swapping');
+          void hintEl.offsetWidth;
+          hintEl.classList.add('is-swapping');
+        }
+      }, 2800);
+    }
+
+    // 2. Beige Banner 3-slide carousel with clickable dot indicators
+    const slides = [
+      {
+        kicker: 'CRAFTED FRESH IN BEIGE-GOLD TAWA BUTTER • NO NON-VEG',
+        title: 'Fresh Pure Veg & Cheese Frankies',
+        sub: 'Switch cleanly between Classic Veg and Loaded Cheese rolls, customize your spice, and track every flip on the live counter.',
+      },
+      {
+        kicker: 'MELTED CHEESE & MALAI PANEER SPECIALS',
+        title: 'Top Selling Cheese Overload & Paneer',
+        sub: 'Grated cheese, spicy Schezwan paneer cubes & creamy eggless garlic mayo toasted fresh to order.',
+      },
+      {
+        kicker: 'LIVE KITCHEN TOKEN TRACKING • 8–12 MINS PREP',
+        title: 'Order Fast & Watch Every Step Live',
+        sub: 'Pick Takeaway or Dine-In, get an instant digital token, and follow steps 1 to 5 in real time.',
+      },
+    ];
+    let slideIdx = 0;
+
+    function applyHeroSlide(idx) {
+      slideIdx = idx % slides.length;
+      const s = slides[slideIdx];
+      const copy = document.querySelector('.hero-copy');
+      const k = document.getElementById('hero-slide-kicker');
+      const t = document.getElementById('hero-slide-title');
+      const b = document.getElementById('hero-slide-sub');
+      if (k && t && b) {
+        k.textContent = s.kicker;
+        t.textContent = s.title;
+        b.textContent = s.sub;
+        if (copy) {
+          copy.classList.remove('is-sliding');
+          void copy.offsetWidth;
+          copy.classList.add('is-sliding');
+        }
+      }
+      document.querySelectorAll('#hero-carousel-dots .hero-dot').forEach((dot, i) => {
+        dot.classList.toggle('active', i === slideIdx);
+      });
+    }
+
+    document.querySelectorAll('#hero-carousel-dots .hero-dot').forEach((dot) => {
+      dot.addEventListener('click', () => applyHeroSlide(Number(dot.dataset.slide || 0)));
+    });
+    setInterval(() => {
+      if (activeTab === 'menu') {
+        applyHeroSlide(slideIdx + 1);
+      }
+    }, 5200);
+  }
+
+  if (ui.currentUser) {
+    if (!ui.profile.name && ui.currentUser.name) ui.profile.name = ui.currentUser.name;
+    if (!ui.profile.email && ui.currentUser.email) ui.profile.email = ui.currentUser.email;
+  }
+  applyTheme(ui.theme, false);
+  syncProfileToCheckout();
+  syncSettingsUI();
+  renderLocationUI();
+  renderAll();
+  switchTab(activeTab || 'menu');
+  bindEvents();
+  startMicroAnimations();
+})();

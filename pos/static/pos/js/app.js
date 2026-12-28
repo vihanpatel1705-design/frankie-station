@@ -1043,12 +1043,13 @@
       .join('');
 
     const isCancelled = order.status === 'Cancelled';
+    const isCompleted = !isCancelled && (order.status === 'Completed' || curStep >= 5);
     const nextBtnText = curStep >= 5 ? 'Order Completed ✓' : curStep === 4 ? 'Mark Completed →' : 'Advance Step →';
     const segsHtml = [1, 2, 3, 4]
       .map((segIdx) => {
         const cls = isCancelled
           ? ''
-          : segIdx + 1 < curStep
+          : isCompleted || segIdx + 1 < curStep
           ? 'completed'
           : segIdx + 1 === curStep
           ? 'active-in'
@@ -1113,14 +1114,15 @@
           <div class="stepper-track-segments">${segsHtml}</div>
           ${steps
             .map((st) => {
+              const isDone = !isCancelled && (isCompleted || st.step < curStep);
               const cls = isCancelled
                 ? ''
-                : st.step < curStep
+                : isDone
                 ? 'done'
                 : st.step === curStep
                 ? 'current'
                 : '';
-              const iconHtml = !isCancelled && st.step < curStep ? stepCheckSvg() : stepSvg(st.step);
+              const iconHtml = isDone ? stepCheckSvg() : stepSvg(st.step);
               return `
                 <button type="button" class="step-node ${cls} js-tracker-set-step" data-order="${order.order_number}" data-step="${st.step}" ${isCancelled ? 'disabled' : ''}>
                   <span class="step-circle">${iconHtml}</span>
