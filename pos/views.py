@@ -50,6 +50,7 @@ from .order_service import (
     OrderActionError,
     cancel_pos_order_atomic,
     create_pos_order_atomic,
+    format_order_customizations_summary,
     serialize_customer_menu,
     serialize_order_for_customer,
 )
@@ -207,6 +208,8 @@ def build_state_payload(user=None, sync_cloud=False):
                 'unit_price': it.unit_price,
                 'quantity': it.quantity,
                 'line_total': it.line_total,
+                'spice_level': (it.spice_level or 'Medium'),
+                'custom_note': (it.custom_note or ''),
             }
             for it in o.items.all()
         ]
@@ -228,6 +231,7 @@ def build_state_payload(user=None, sync_cloud=False):
             'source': o.source or ('Customer App' if o.external_ref else 'Counter POS'),
             'customer_note': o.customer_note,
             'customer_display': o.customer_display_name,
+            'payment_method': (o.payment_method or 'Counter POS'),
             'order_date': o.order_date.isoformat() if o.order_date else '',
             'time_label': o.time_label,
             'subtotal': o.subtotal,
@@ -237,6 +241,7 @@ def build_state_payload(user=None, sync_cloud=False):
             'tracker_step': max(1, min(5, o.tracker_step or 1)),
             'items': items_list,
             'items_summary': items_summary,
+            'customizations_summary': format_order_customizations_summary(items_list),
         })
 
     bestseller_name = '—'
@@ -743,6 +748,7 @@ def api_place_order(request):
             source='Counter POS',
             external_ref=None,
             log_suffix='',
+            payment_method=(data.get('payment_method') or 'Counter POS').strip(),
         )
     except OrderActionError as exc:
         return JsonResponse({'ok': False, 'error': str(exc)}, status=exc.status_code)
@@ -1216,6 +1222,7 @@ def customer_api_place_order(request):
     parts = [p for p in (cust_name, cust_phone, table_or_note) if p]
     combined_note = ' • '.join(parts)[:200]
     ext_ref = str(data.get('client_order_id') or '').strip()[:120] or None
+    pay_method = str(data.get('payment_method') or 'Cash on Delivery').strip()[:80] or 'Cash on Delivery'
 
     try:
         order, _ = create_pos_order_atomic(
@@ -1225,6 +1232,7 @@ def customer_api_place_order(request):
             source='Customer App',
             external_ref=ext_ref,
             log_suffix=' (Customer App)',
+            payment_method=pay_method,
         )
     except OrderActionError as exc:
         return _cors_json({'ok': False, 'code': exc.code, 'error': str(exc)}, status=exc.status_code)

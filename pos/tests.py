@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 
 from pos.firebase_auth import FirebaseTokenError
 from pos.models import FrankieVariety, Ingredient, Order, RecipeItem, StaffProfile
@@ -821,3 +821,119 @@ class CustomerPosIntegrationTests(TestCase):
             )
             self.assertEqual(res.status_code, 200)
             self.assertEqual(res.json()['orders'], [])
+
+    def test_cloud_sync_preserves_customizations(self):
+        from pos import cloud_sync
+
+        aloo = FrankieVariety.objects.get(name='Classic Veg Aloo Frankie')
+        store_docs = {
+            'customer_orders': {
+                'app_custom_1': {
+                    'customer_uid': 'uid-custom-1',
+                    'customer_name': 'Ridham Patel',
+                    'customer_phone': '9876543210',
+                    'order_type': 'Takeaway / Parcel',
+                    'payment_method': 'UPI (GPay)',
+                    'table_or_note': 'Extra napkins',
+                    'items': [
+                        {
+                            'menu_item_id': aloo.id,
+                            'frankie_name': aloo.name,
+                            'quantity': 1,
+                            'spice_level': 'Extra Spicy',
+                            'custom_note': 'No Onion, Extra Crispy',
+                        }
+                    ],
+                    'status': 'Preparing',
+                    'tracker_step': 1,
+                    'pos_synced': False,
+                    'cancel_requested': False,
+                    'created_at_iso': '2026-12-28T10:00:00+00:00',
+                }
+            },
+            'station_config': {},
+        }
+
+        class FakeDocRef:
+            def __init__(self, col_name, doc_id):
+                self.col_name = col_name
+                self.doc_id = doc_id
+
+            def set(self, data, merge=False):
+                col = store_docs.setdefault(self.col_name, {})
+                if merge and self.doc_id in col:
+                    col[self.doc_id] = {**col[self.doc_id], **data}
+                else:
+                    col[self.doc_id] = dict(data)
+
+        class FakeSnap:
+            def __init__(self, col_name, doc_id, data):
+                self.id = doc_id
+                self._data = data
+                self.reference = FakeDocRef(col_name, doc_id)
+
+            def to_dict(self):
+                return dict(self._data)
+
+        class FakeQuery:
+            def __init__(self, col_name, field_name, target_val):
+                self.col_name = col_name
+                self.field_name = field_name
+                self.target_val = target_val
+
+            def limit(self, _n):
+                return self
+
+            def stream(self):
+                col = store_docs.get(self.col_name, {})
+                return [
+                    FakeSnap(self.col_name, k, v)
+                    for k, v in col.items()
+                    if v.get(self.field_name) == self.target_val
+                ]
+
+        class FakeCollection:
+            def __init__(self, name):
+                self.name = name
+
+            def where(self, filter=None):
+                return FakeQuery(self.name, filter.field_path, filter.value)
+
+            def document(self, doc_id):
+                return FakeDocRef(self.name, doc_id)
+
+        class FakeFirestore:
+            def collection(self, name):
+                return FakeCollection(name)
+
+        cloud_sync._LAST_POLL_TS = 0.0
+        cloud_sync._MENU_PUSHED_ONCE = False
+
+        with override_settings(
+            ENABLE_CLOUD_SYNC=True,
+            FIREBASE_WEB_CONFIG={
+                'apiKey': 'AIzaSyTest123456',
+                'authDomain': 'frankie-station-dc4a1.firebaseapp.com',
+                'projectId': 'frankie-station-dc4a1',
+                'appId': '1:12345:web:67890',
+            },
+        ), patch('pos.cloud_sync.get_firestore_client', return_value=FakeFirestore()):
+            cloud_sync.sync_with_cloud(force=True)
+
+            doc = store_docs['customer_orders']['app_custom_1']
+            self.assertTrue(doc['pos_synced'])
+            self.assertEqual(doc['items'][0]['spice_level'], 'Extra Spicy')
+            self.assertEqual(doc['items'][0]['custom_note'], 'No Onion, Extra Crispy')
+            self.assertIn('Extra Spicy • No Onion, Extra Crispy', doc['customizations_summary'])
+
+            pos_ord = Order.objects.get(external_ref='app_custom_1')
+            self.assertEqual(pos_ord.payment_method, 'UPI (GPay)')
+            pos_item = pos_ord.items.first()
+            self.assertEqual(pos_item.spice_level, 'Extra Spicy')
+            self.assertEqual(pos_item.custom_note, 'No Onion, Extra Crispy')
+
+        state = build_state_payload(sync_cloud=False)
+        matching = next(o for o in state['orders'] if o['order_number'] == pos_ord.order_number)
+        self.assertEqual(matching['items'][0]['spice_level'], 'Extra Spicy')
+        self.assertEqual(matching['items'][0]['custom_note'], 'No Onion, Extra Crispy')
+        self.assertIn('No Onion, Extra Crispy', matching['customizations_summary'])

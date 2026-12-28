@@ -183,6 +183,7 @@ class Order(models.Model):
     tracker_step = models.IntegerField(default=1)
     source = models.CharField(max_length=30, null=True, blank=True, default='Counter POS')
     external_ref = models.CharField(max_length=120, unique=True, null=True, blank=True)
+    payment_method = models.CharField(max_length=80, blank=True, default='Counter POS')
     deducted_payload = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -206,6 +207,8 @@ class OrderItem(models.Model):
     unit_price = models.IntegerField(default=0)
     quantity = models.IntegerField(default=1)
     line_total = models.IntegerField(default=0)
+    spice_level = models.CharField(max_length=30, blank=True, default='Medium')
+    custom_note = models.CharField(max_length=200, blank=True, default='')
 
     class Meta:
         ordering = ['id']

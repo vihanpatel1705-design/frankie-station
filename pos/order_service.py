@@ -133,6 +133,26 @@ def serialize_customer_menu():
     }
 
 
+def format_item_customization(spice_level='Medium', custom_note=''):
+    """Return human-readable customization summary for a single Frankie line item."""
+    spice = str(spice_level or 'Medium').strip() or 'Medium'
+    note = str(custom_note or '').strip()
+    return f'{spice} • {note}' if note else spice
+
+
+def format_order_customizations_summary(items):
+    """Build concise order-level customization text across all customized line items."""
+    parts = []
+    for it in items or []:
+        spice = str(it.get('spice_level') or 'Medium').strip() or 'Medium'
+        note = str(it.get('custom_note') or '').strip()
+        if note or spice != 'Medium':
+            qty = int(it.get('quantity') or 1)
+            name = it.get('frankie_name') or 'Frankie'
+            parts.append(f'{qty}× {name}: {format_item_customization(spice, note)}')
+    return ' | '.join(parts)
+
+
 def serialize_order_for_customer(order):
     """Serialize a POS Order record cleanly for Customer App clients."""
     step = 5 if order.status == 'Completed' else max(1, min(5, int(order.tracker_step or 1)))
@@ -159,8 +179,8 @@ def serialize_order_for_customer(order):
             'unit_price': it.unit_price,
             'quantity': it.quantity,
             'line_total': it.line_total,
-            'spice_level': 'Medium',
-            'custom_note': '',
+            'spice_level': (it.spice_level or 'Medium'),
+            'custom_note': (it.custom_note or ''),
         }
         for it in order.items.all()
     ]
@@ -176,6 +196,7 @@ def serialize_order_for_customer(order):
         'customer_name': cust_name,
         'customer_display': order.customer_display_name,
         'customer_note': order.customer_note,
+        'payment_method': (order.payment_method or 'Counter POS'),
         'order_date': order.order_date.isoformat() if order.order_date else '',
         'time_label': order.time_label,
         'subtotal': order.subtotal,
@@ -188,6 +209,7 @@ def serialize_order_for_customer(order):
         'steps': steps,
         'items': items,
         'items_summary': ', '.join(f"{it['quantity']}× {it['frankie_name']}" for it in items),
+        'customizations_summary': format_order_customizations_summary(items),
     }
 
 
@@ -218,6 +240,7 @@ def create_pos_order_atomic(
     source='Counter POS',
     external_ref=None,
     log_suffix='',
+    payment_method='Counter POS',
 ):
     """
     Create an Order atomically in POS DB, verifying BOM ingredient stock and deducting inventory.
@@ -230,6 +253,7 @@ def create_pos_order_atomic(
     clean_type = (order_type or 'Takeaway / Parcel').strip()[:50]
     clean_note = (customer_note or '').strip()[:200]
     clean_ref = (external_ref or '').strip()[:120] or None
+    clean_payment = (payment_method or 'Counter POS').strip()[:80] or 'Counter POS'
 
     with transaction.atomic():
         if clean_ref:
@@ -259,7 +283,9 @@ def create_pos_order_atomic(
                 raise OrderActionError('Selected Frankie item is no longer available.', code='invalid_item', status_code=400)
             line_total = int(variety.selling_price) * qty
             subtotal += line_total
-            order_lines.append((variety, qty, line_total))
+            spice = str(entry.get('spice_level') or 'Medium').strip()[:30] or 'Medium'
+            c_note = str(entry.get('custom_note') or '').strip()[:200]
+            order_lines.append((variety, qty, line_total, spice, c_note))
 
             for ri in variety.recipe_items.all().order_by('display_order', 'id'):
                 ing = ri.ingredient
@@ -320,10 +346,11 @@ def create_pos_order_atomic(
             tracker_step=1,
             source=(source or 'Counter POS')[:30],
             external_ref=clean_ref,
+            payment_method=clean_payment,
             deducted_payload=required_by_id,
         )
 
-        for variety, qty, line_total in order_lines:
+        for variety, qty, line_total, spice, c_note in order_lines:
             OrderItem.objects.create(
                 order=order,
                 frankie=variety,
@@ -331,6 +358,8 @@ def create_pos_order_atomic(
                 unit_price=variety.selling_price,
                 quantity=qty,
                 line_total=line_total,
+                spice_level=spice,
+                custom_note=c_note,
             )
 
         desc = build_deduction_text(deducted_pairs, 'Deducted') if deducted_pairs else 'No BOM ingredients mapped'

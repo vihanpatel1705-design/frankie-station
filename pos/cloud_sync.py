@@ -149,6 +149,7 @@ def _pull_pending_orders(db):
             continue
 
         note_text = _format_online_customer_note(data)
+        pay_method = str(data.get('payment_method') or 'Cash on Delivery').strip()[:80] or 'Cash on Delivery'
         try:
             order, already_existed = create_pos_order_atomic(
                 items=data.get('items') or [],
@@ -157,22 +158,23 @@ def _pull_pending_orders(db):
                 source='Customer App',
                 external_ref=doc_id,
                 log_suffix=' (Customer App)',
+                payment_method=pay_method,
             )
             serialized = serialize_order_for_customer(order)
-            snap.reference.set(
-                {
-                    'pos_synced': True,
-                    'order_number': order.order_number,
-                    'status': order.status,
-                    'tracker_step': max(1, min(5, int(order.tracker_step or 1))),
-                    'subtotal': order.subtotal,
-                    'gst': order.gst,
-                    'total': order.total,
-                    'items': serialized['items'],
-                    'synced_at_iso': _now_iso(),
-                },
-                merge=True,
-            )
+            cloud_patch = {
+                'pos_synced': True,
+                'order_number': order.order_number,
+                'status': order.status,
+                'tracker_step': max(1, min(5, int(order.tracker_step or 1))),
+                'payment_method': order.payment_method,
+                'subtotal': order.subtotal,
+                'gst': order.gst,
+                'total': order.total,
+                'items': serialized['items'],
+                'customizations_summary': serialized.get('customizations_summary', ''),
+                'synced_at_iso': _now_iso(),
+            }
+            snap.reference.set(cloud_patch, merge=True)
             if not already_existed:
                 menu_changed = True
         except OrderActionError as exc:

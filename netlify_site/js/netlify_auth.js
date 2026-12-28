@@ -54,11 +54,17 @@ async function getFirebaseClient() {
   return sdkPromise;
 }
 
-function saveStaticSession(user) {
+async function saveStaticSession(user) {
   const provider =
     (user.providerData && user.providerData[0] && user.providerData[0].providerId) || 'password';
   const name =
     user.displayName || (user.email ? user.email.split('@')[0] : 'Customer');
+  let idToken = '';
+  try {
+    idToken = await user.getIdToken();
+  } catch {
+    idToken = '';
+  }
   const payload = {
     uid: user.uid,
     name,
@@ -67,13 +73,32 @@ function saveStaticSession(user) {
     role: 'customer',
     role_label: 'Verified Member',
     provider,
+    idToken,
+    refreshToken: user.refreshToken || '',
+    tokenExpiresAt: Date.now() + 50 * 60 * 1000,
   };
+  let prevUid = '';
+  try {
+    prevUid = (JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || '{}') || {}).uid || '';
+  } catch {
+    prevUid = '';
+  }
+  if (prevUid && prevUid !== payload.uid) {
+    try {
+      localStorage.removeItem('fs_customer_active_tab_v1');
+    } catch {}
+  }
   localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(payload));
   try {
-    const prof = JSON.parse(localStorage.getItem(PROFILE_STORAGE_KEY) || '{}') || {};
-    prof.name = payload.name;
-    prof.email = payload.email;
-    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(prof));
+    const scopeId = String(payload.uid || payload.email || 'guest')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '_');
+    const scopedKey = `fs_customer_profile_v2_${scopeId}`;
+    const prof = JSON.parse(localStorage.getItem(scopedKey) || '{}') || {};
+    if (!prof.name) prof.name = payload.name;
+    if (!prof.email) prof.email = payload.email;
+    localStorage.setItem(scopedKey, JSON.stringify(prof));
   } catch {
     // Ignore local profile sync errors
   }
@@ -82,10 +107,8 @@ function saveStaticSession(user) {
 function clearStaticSession() {
   localStorage.removeItem(AUTH_STORAGE_KEY);
   try {
-    const prof = JSON.parse(localStorage.getItem(PROFILE_STORAGE_KEY) || '{}') || {};
-    prof.name = '';
-    prof.email = '';
-    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(prof));
+    localStorage.removeItem('fs_customer_active_tab_v1');
+    localStorage.removeItem(PROFILE_STORAGE_KEY);
   } catch {
     // Ignore local profile cleanup errors
   }
@@ -188,7 +211,7 @@ async function handleGoogleAuth(googleBtn) {
     if (!cred || !cred.user) {
       throw new Error('Google Sign-In did not return a user.');
     }
-    saveStaticSession(cred.user);
+    await saveStaticSession(cred.user);
     window.location.replace('/index.html');
   } catch (err) {
     showAlert('error', 'Google Sign-In failed', friendlyFirebaseError(err));
@@ -202,8 +225,19 @@ function initAuthPage() {
 
   const authMode = document.body?.dataset?.authPage || '';
   if (!authMode) {
-    // Storefront page: expose real Firebase logout
+    // Storefront page: expose real Firebase logout and keep idToken freshly synced if IndexedDB session active
     window.frankieCustomerLogout = performNetlifyLogout;
+    getFirebaseClient()
+      .then(({ auth, authMod }) => {
+        authMod.onAuthStateChanged(auth, async (user) => {
+          if (!user) return;
+          const isGoogle = user.providerData?.some((p) => p.providerId === 'google.com');
+          if (user.emailVerified || isGoogle) {
+            await saveStaticSession(user);
+          }
+        });
+      })
+      .catch(() => {});
     return;
   }
 
@@ -234,11 +268,11 @@ function initAuthPage() {
 
   getFirebaseClient()
     .then(({ auth, authMod }) => {
-      authMod.onAuthStateChanged(auth, (user) => {
+      authMod.onAuthStateChanged(auth, async (user) => {
         if (!user) return;
         const isGoogle = user.providerData?.some((p) => p.providerId === 'google.com');
         if (user.emailVerified || isGoogle) {
-          saveStaticSession(user);
+          await saveStaticSession(user);
           window.location.replace('/index.html');
         }
       });
@@ -333,7 +367,7 @@ function initAuthPage() {
             setButtonLoading(submitBtn, false);
             return;
           }
-          saveStaticSession(cred.user);
+          await saveStaticSession(cred.user);
           window.location.replace('/index.html');
         } catch (err) {
           showAlert('error', 'Sign-in failed', friendlyFirebaseError(err));

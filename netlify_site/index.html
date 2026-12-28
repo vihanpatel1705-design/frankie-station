@@ -2,14 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" id="meta-theme-color" content="#F7F1E7" />
+  <meta name="color-scheme" content="light dark" />
   <script>(function(){try{var r=localStorage.getItem("fs_netlify_auth_user_v1");var u=r?JSON.parse(r):null;if(!u||!u.uid||!u.emailVerified){window.location.replace("/login.html");}}catch(_e){window.location.replace("/login.html");}})();</script>
   <title>Frankie Station — Pure Veg &amp; Cheese Frankies</title>
+  <script>(function(){try{var t=localStorage.getItem('fs_customer_theme_v1')||'beige';var r=(t==='system')?((window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'):t;if(r!=='dark'&&r!=='light'&&r!=='beige')r='beige';document.documentElement.setAttribute('data-theme',r==='beige'?'':r);document.documentElement.style.colorScheme=(r==='dark')?'dark':'light';var c=(r==='dark')?'#120F0D':(r==='light'?'#FFFFFF':'#F7F1E7');var m=document.getElementById('meta-theme-color');if(m)m.setAttribute('content',c);if(window.FrankieAndroidBridge&&typeof window.FrankieAndroidBridge.setSystemTheme==='function'){window.FrankieAndroidBridge.setSystemTheme(r);}}catch(_e){}})();</script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/customer.css?v=9def633b6f" />
-  <meta name="theme-color" content="#F7F1E7" />
+  <link rel="stylesheet" href="/css/customer.css?v=005f361479" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Frankie Station" />
@@ -18,6 +20,25 @@
   <link rel="apple-touch-icon" href="/images/icon-192.png" />
 </head>
 <body>
+  <!-- Slim Top Sync / Navigation Progress Loader -->
+  <div class="fs-top-loader" id="fs-top-loader" aria-hidden="true"><div class="fs-top-loader-bar"></div></div>
+
+  <!-- App Boot Splash Loader -->
+  <div class="fs-app-loader" id="fs-app-loader" role="status" aria-live="polite">
+    <div class="fs-loader-card">
+      <div class="fs-loader-flame-ring">
+        <div class="fs-loader-flame" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2c.5 3.2-1.5 5.2-3 7-1.2 1.5-2 3-2 4.8A5 5 0 0 0 12 19a5 5 0 0 0 5-5.2c0-2.5-1.5-4.3-2.5-5.8-.5 1.3-1.4 2-2.2 2.2.4-2.1.3-4.8-.3-8.2Z" fill="currentColor" stroke="none"/>
+            <path d="M12 19a2.5 2.5 0 0 1-2.5-2.5c0-1.4 1-2.4 2.5-3.8 1.5 1.4 2.5 2.4 2.5 3.8A2.5 2.5 0 0 1 12 19Z" fill="#B45309" stroke="none"/>
+          </svg>
+        </div>
+      </div>
+      <div class="fs-loader-brand">Frankie Station</div>
+      <div class="fs-loader-sub" id="fs-loader-sub">Heating the tawa &amp; loading live menu...</div>
+      <div class="fs-loader-progress"><span></span></div>
+    </div>
+  </div>
   <!-- Sticky Top App Header + Service Tabs (Beige Theme) -->
   <header class="site-header">
     <div class="container header-inner">
@@ -71,14 +92,16 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
           <span class="header-logout-label">Logout</span>
         </button>
-        <button type="button" class="header-cart-btn" id="btn-header-cart">
-          <svg class="ico-sm" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="8" cy="21" r="1"/>
-            <circle cx="19" cy="21" r="1"/>
-            <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>
-          </svg>
+        <button type="button" class="header-cart-btn" id="btn-header-cart" aria-label="View Cart">
+          <span class="header-cart-icon-wrap" aria-hidden="true">
+            <svg class="ico-sm" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="8" cy="21" r="1"/>
+              <circle cx="19" cy="21" r="1"/>
+              <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>
+            </svg>
+            <span class="cart-badge is-zero" id="header-cart-badge">0</span>
+          </span>
           <span class="header-cart-label">Cart</span>
-          <span class="cart-badge" id="header-cart-badge">0</span>
         </button>
       </div>
     </div>
@@ -277,6 +300,13 @@
         <div class="spotlight-carousel" id="spotlight-carousel"></div>
       </div>
 
+      <!-- Subtle Section Divider -->
+      <div class="fs-section-divider" aria-hidden="true">
+        <span class="fs-divider-line"></span>
+        <span class="fs-divider-badge">FULL TAWA MENU</span>
+        <span class="fs-divider-line"></span>
+      </div>
+
       <!-- Storefront Menu Grid + Sticky Order Tray -->
       <div class="store-grid">
         <div class="menu-column">
@@ -287,6 +317,25 @@
             </div>
           </div>
           <div class="menu-grid" id="menu-grid"></div>
+
+          <!-- Zomato / Swiggy Style Menu Section Ender -->
+          <div class="fs-section-ender" id="menu-section-ender">
+            <div class="fs-ender-rule">
+              <span></span>
+              <span class="fs-ender-pill" id="menu-ender-pill">✦ End of Menu ✦</span>
+              <span></span>
+            </div>
+            <div class="fs-ender-display">
+              <div class="fs-ender-kicker">100% PURE VEG &amp; CHEESE KITCHEN</div>
+              <div class="fs-ender-headline">Rolled fresh with love,<br>hot off the tawa!</div>
+              <p class="fs-ender-sub" id="menu-ender-sub">All 7 Pure Veg &amp; Loaded Cheese Frankies shown above • Prepared fresh to order</p>
+              <div class="fs-ender-actions">
+                <button type="button" class="btn-outline fs-ender-btn hidden" id="btn-ender-reset-filters">Show All Frankies</button>
+                <button type="button" class="btn-outline fs-ender-btn" id="btn-ender-top">Back to Top ↑</button>
+                <button type="button" class="btn-primary fs-ender-btn hidden" id="btn-ender-view-tray">View Order Tray →</button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- Sticky Order Tray Column -->
@@ -334,11 +383,35 @@
                     placeholder="Table # / Pickup Note"
                   />
                 </div>
-                <select id="cust-payment" class="checkout-input" aria-label="Payment method">
-                  <option value="Pay at Counter (Cash / UPI)">Pay at Counter (Cash / UPI)</option>
-                  <option value="UPI QR Instant">UPI QR Instant</option>
-                  <option value="Card at Stall">Card at Stall</option>
-                </select>
+                <div class="payment-picker-box" id="payment-picker-box">
+                  <div class="payment-picker-head">
+                    <span class="payment-picker-title">Payment</span>
+                    <span class="payment-selected-pill" id="payment-selected-pill">Cash on Delivery</span>
+                  </div>
+                  <div class="payment-mode-grid" id="payment-mode-grid" role="radiogroup" aria-label="Payment method">
+                    <button type="button" class="payment-mode-btn active" data-pay-mode="Cash on Delivery">Cash on Delivery</button>
+                    <button type="button" class="payment-mode-btn" data-pay-mode="UPI">UPI</button>
+                    <button type="button" class="payment-mode-btn" data-pay-mode="Card">Card</button>
+                  </div>
+                  <div class="payment-sub-panel hidden" id="upi-sub-panel">
+                    <div class="payment-sub-lbl">Select UPI App</div>
+                    <div class="payment-sub-grid" id="upi-sub-grid">
+                      <button type="button" class="payment-sub-pill active" data-upi-app="GPay">GPay</button>
+                      <button type="button" class="payment-sub-pill" data-upi-app="PhonePe">PhonePe</button>
+                      <button type="button" class="payment-sub-pill" data-upi-app="Razorpay">Razorpay</button>
+                      <button type="button" class="payment-sub-pill" data-upi-app="Others">Others</button>
+                    </div>
+                  </div>
+                  <div class="payment-sub-panel hidden" id="card-sub-panel">
+                    <div class="payment-sub-lbl">Select Card Type</div>
+                    <div class="payment-sub-grid" id="card-sub-grid">
+                      <button type="button" class="payment-sub-pill active" data-card-type="Credit / Debit Card">Credit / Debit</button>
+                      <button type="button" class="payment-sub-pill" data-card-type="Visa / Mastercard">Visa / Mastercard</button>
+                      <button type="button" class="payment-sub-pill" data-card-type="RuPay Card">RuPay</button>
+                    </div>
+                  </div>
+                  <input type="hidden" id="cust-payment" value="Cash on Delivery" />
+                </div>
               </div>
 
               <div class="cart-items-list" id="cart-items-list"></div>
@@ -419,6 +492,16 @@
       </div>
 
       <div class="my-orders-grid" id="my-orders-grid"></div>
+
+      <div class="fs-section-ender fs-section-ender-compact" id="orders-section-ender">
+        <div class="fs-ender-rule">
+          <span></span>
+          <span class="fs-ender-pill" id="orders-ender-pill">✦ End of Orders ✦</span>
+          <span></span>
+        </div>
+        <p class="fs-ender-sub" style="margin:6px 0 10px;">Showing your recent counter &amp; online tokens</p>
+        <button type="button" class="btn-outline fs-ender-btn" id="btn-orders-ender-menu">Order Another Frankie ↑</button>
+      </div>
     </section>
 
     <!-- ==================== TAB 4: ACCOUNT, PREFERENCES & SETTINGS ==================== -->
@@ -476,8 +559,8 @@
             <span class="acc-tile-ico-svg">
               <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
             </span>
-            <span class="acc-tile-lbl">Payment Modes</span>
-            <span class="acc-tile-sub" id="acc-payment-sub">Counter UPI</span>
+            <span class="acc-tile-lbl">Payment</span>
+            <span class="acc-tile-sub" id="acc-payment-sub">Cash on Delivery</span>
           </button>
           <button type="button" class="acc-tile-btn" id="tile-acc-spice">
             <span class="acc-tile-ico-svg">
@@ -552,43 +635,6 @@
               <span>Online ordering help</span>
             </span>
             <span class="acc-row-right"><span class="acc-row-tag">LIVE</span> ›</span>
-          </button>
-        </div>
-
-        <!-- App Settings Card (Dedicated Settings Department inside Account) -->
-        <div class="acc-menu-card acc-settings-card" id="acc-settings-section">
-          <div class="acc-pref-header acc-settings-header">App Settings</div>
-          <button type="button" class="acc-menu-row" id="row-set-ordertype">
-            <span class="acc-row-left">
-              <span class="acc-svg-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg></span>
-              <span>Default Order Type</span>
-            </span>
-            <span class="acc-row-right"><span class="acc-row-count" id="set-ordertype-val">Takeaway</span> ›</span>
-          </button>
-          <button type="button" class="acc-menu-row" id="row-set-autorefresh">
-            <span class="acc-row-left">
-              <span class="acc-svg-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></span>
-              <span>Auto-Refresh Live Tracker (5s)</span>
-            </span>
-            <span class="acc-row-right">
-              <span class="acc-switch-pill on" id="pill-set-autorefresh"><span class="acc-switch-knob"></span></span>
-            </span>
-          </button>
-          <button type="button" class="acc-menu-row" id="row-set-vibration">
-            <span class="acc-row-left">
-              <span class="acc-svg-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span>
-              <span>Order Alerts &amp; Notifications</span>
-            </span>
-            <span class="acc-row-right">
-              <span class="acc-switch-pill on" id="pill-set-alerts"><span class="acc-switch-knob"></span></span>
-            </span>
-          </button>
-          <button type="button" class="acc-menu-row" id="row-acc-reset-prefs">
-            <span class="acc-row-left">
-              <span class="acc-svg-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg></span>
-              <span>Reset Saved App Data &amp; Profile</span>
-            </span>
-            <span class="acc-row-right">›</span>
           </button>
         </div>
 
@@ -689,13 +735,6 @@
               <label class="prof-floating-label" for="prof-input-dob">Date of birth</label>
               <div class="prof-field-row">
                 <input type="date" id="prof-input-dob" class="prof-input" />
-              </div>
-            </div>
-
-            <div class="prof-field-box">
-              <label class="prof-floating-label" for="prof-input-anniversary">Anniversary</label>
-              <div class="prof-field-row">
-                <input type="date" id="prof-input-anniversary" class="prof-input" />
               </div>
             </div>
 
@@ -823,11 +862,57 @@
       <div class="modal-body">
         <div class="receipt-paper" id="receipt-paper"></div>
         <div class="modal-footer receipt-actions">
-          <button type="button" class="btn-outline btn-inline-ico" id="btn-print-receipt">
-            <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>
-            <span>Print</span>
-          </button>
-          <button type="button" class="btn-primary" id="btn-receipt-track">Track Order Live →</button>
+          <button type="button" class="btn-primary" id="btn-receipt-track" style="width:100%;">Track Order Live →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL SHEET: App Settings Popup -->
+  <div class="modal-backdrop modal-sheet-backdrop hidden" id="modal-app-settings">
+    <div class="modal-sheet-wrap">
+      <button type="button" class="sheet-float-close" data-close="modal-app-settings" aria-label="Close App Settings">×</button>
+      <div class="modal-box modal-sheet-box">
+        <div class="sheet-head">
+          <h3 class="sheet-title">App Settings</h3>
+          <p class="sheet-subtitle">Order defaults, live tracker refresh &amp; app controls</p>
+        </div>
+        <div class="sheet-body">
+          <div class="acc-menu-card acc-settings-card" id="acc-settings-section" style="box-shadow:none;margin-top:0;">
+            <button type="button" class="acc-menu-row" id="row-set-ordertype">
+              <span class="acc-row-left">
+                <span class="acc-svg-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg></span>
+                <span>Default Order Type</span>
+              </span>
+              <span class="acc-row-right"><span class="acc-row-count" id="set-ordertype-val">Takeaway</span> ›</span>
+            </button>
+            <button type="button" class="acc-menu-row" id="row-set-autorefresh">
+              <span class="acc-row-left">
+                <span class="acc-svg-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></span>
+                <span>Auto-Refresh Live Tracker (2 min)</span>
+              </span>
+              <span class="acc-row-right">
+                <span class="acc-switch-pill on" id="pill-set-autorefresh"><span class="acc-switch-knob"></span></span>
+              </span>
+            </button>
+            <button type="button" class="acc-menu-row" id="row-set-vibration">
+              <span class="acc-row-left">
+                <span class="acc-svg-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span>
+                <span>Order Alerts &amp; Notifications</span>
+              </span>
+              <span class="acc-row-right">
+                <span class="acc-switch-pill on" id="pill-set-alerts"><span class="acc-switch-knob"></span></span>
+              </span>
+            </button>
+            <button type="button" class="acc-menu-row" id="row-acc-reset-prefs">
+              <span class="acc-row-left">
+                <span class="acc-svg-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg></span>
+                <span>Reset Saved App Data &amp; Profile</span>
+              </span>
+              <span class="acc-row-right">›</span>
+            </button>
+          </div>
+          <button type="button" class="btn-sheet-primary" style="margin-top:14px;" data-close="modal-app-settings">Done</button>
         </div>
       </div>
     </div>
@@ -847,7 +932,7 @@
           <ul class="help-list">
             <li><strong>Average Prep Time:</strong> 8–12 minutes per order</li>
             <li><strong>Order Tracking:</strong> Watch steps 1 to 5 live on your Token Tracker</li>
-            <li><strong>Payment:</strong> Pay at Counter (Cash/UPI), UPI QR Instant, or Card at Stall</li>
+            <li><strong>Payment:</strong> Cash on Delivery, UPI (GPay, PhonePe, Razorpay, Others), or Card</li>
           </ul>
           <button type="button" class="btn-primary" style="width:100%;margin-top:8px;" data-close="modal-help">Got It</button>
         </div>
@@ -939,9 +1024,9 @@
           <div class="pref-group">
             <div class="pref-group-label">Default Payment Method</div>
             <div class="spice-pills" id="pref-payment-pills">
-              <button type="button" class="spice-pill js-pref-pay active" data-pay="Pay at Counter (Cash / UPI)">Counter Cash/UPI</button>
-              <button type="button" class="spice-pill js-pref-pay" data-pay="UPI QR Instant">UPI QR</button>
-              <button type="button" class="spice-pill js-pref-pay" data-pay="Card at Stall">Card at Stall</button>
+              <button type="button" class="spice-pill js-pref-pay active" data-pay="Cash on Delivery">Cash on Delivery</button>
+              <button type="button" class="spice-pill js-pref-pay" data-pay="UPI (GPay)">UPI</button>
+              <button type="button" class="spice-pill js-pref-pay" data-pay="Card (Credit / Debit Card)">Card</button>
             </div>
           </div>
           <div class="pref-group">
@@ -1042,9 +1127,10 @@
   
   <script id="firebase-web-config" type="application/json">{"apiKey": "AIzaSyAQlgvThKusz8YSGLIdMndrfvSPsnXgcY8", "authDomain": "frankie-station-dc4a1.firebaseapp.com", "projectId": "frankie-station-dc4a1", "storageBucket": "frankie-station-dc4a1.firebasestorage.app", "messagingSenderId": "52486587085", "appId": "1:52486587085:web:40f9a3942bdd4ff9629f84"}</script>
   <script id="firebase-configured" type="application/json">true</script>
-  <script type="module" src="/js/netlify_auth.js?v=9def633b6f"></script>
-  <script src="/js/netlify_api.js?v=9def633b6f"></script>
-  <script src="/js/customer.js?v=9def633b6f"></script>
+  <script type="module" src="/js/netlify_auth.js?v=005f361479"></script>
+  <script src="/js/cloud_bridge.js?v=005f361479"></script>
+  <script src="/js/netlify_api.js?v=005f361479"></script>
+  <script src="/js/customer.js?v=005f361479"></script>
   <script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script>
 </body>
 </html>

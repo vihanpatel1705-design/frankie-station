@@ -1,0 +1,1082 @@
+(function () {
+  'use strict';
+
+  var PROFILE_STORAGE_KEY = 'fs_customer_profile_v1';
+  var CUSTOM_SERVER_KEY = 'fs_live_pos_server_url_v1';
+
+  var STEPS_META = [
+    { step: 1, key: 'received', label: 'Order Received', subtitle: 'Confirmed at counter' },
+    { step: 2, key: 'preparing', label: 'Order Preparing', subtitle: 'Rolling & grilling fresh' },
+    { step: 3, key: 'ready', label: 'Order Ready', subtitle: 'Ready at pickup counter' },
+    { step: 4, key: 'packed', label: 'Packed & Quality Check', subtitle: 'Wrapped hot with chutneys' },
+    { step: 5, key: 'completed', label: 'Completed / Served', subtitle: 'Handed to customer' },
+  ];
+
+  function readJsonScript(id, fallbackVal) {
+    var el = document.getElementById(id);
+    if (!el) return fallbackVal;
+    try {
+      return JSON.parse(el.textContent);
+    } catch (_err) {
+      return fallbackVal;
+    }
+  }
+
+  function makeJsonResponse(obj, statusCode) {
+    var code = statusCode || 200;
+    return Promise.resolve({
+      ok: code >= 200 && code < 300,
+      status: code,
+      json: function () {
+        return Promise.resolve(obj);
+      },
+    });
+  }
+
+  function todayIso() {
+    var d = new Date();
+    var m = String(d.getMonth() + 1).padStart(2, '0');
+    var day = String(d.getDate()).padStart(2, '0');
+    return d.getFullYear() + '-' + m + '-' + day;
+  }
+
+  function nowTimeLabel() {
+    var d = new Date();
+    var h = d.getHours();
+    var mins = String(d.getMinutes()).padStart(2, '0');
+    var ampm = h >= 12 ? 'pm' : 'am';
+    h = h % 12 || 12;
+    return h + ':' + mins + ' ' + ampm;
+  }
+
+  function buildSteps(curStep, isCancelled) {
+    var isCompleted = !isCancelled && curStep >= 5;
+    return STEPS_META.map(function (st) {
+      var state = isCancelled
+        ? 'cancelled'
+        : isCompleted || st.step < curStep
+        ? 'done'
+        : st.step === curStep
+        ? 'current'
+        : 'upcoming';
+      return {
+        step: st.step,
+        key: st.key,
+        label: st.label,
+        subtitle: st.subtitle,
+        state: state,
+      };
+    });
+  }
+
+  function formatOrder(o) {
+    var step = o.status === 'Completed' ? 5 : Math.max(1, Math.min(5, Number(o.tracker_step || 1)));
+    var isCancelled = o.status === 'Cancelled';
+    var items = (o.items || []).map(function (it) {
+      return Object.assign({}, it, {
+        spice_level: (it.spice_level || 'Medium').trim() || 'Medium',
+        custom_note: (it.custom_note || '').trim(),
+      });
+    });
+    var itemsSummary = items
+      .map(function (it) {
+        return it.quantity + '× ' + it.frankie_name;
+      })
+      .join(', ');
+    var customSummary =
+      o.customizations_summary ||
+      items
+        .filter(function (it) {
+          return Boolean(it.custom_note) || (it.spice_level && it.spice_level !== 'Medium');
+        })
+        .map(function (it) {
+          var detail = it.custom_note ? it.spice_level + ' • ' + it.custom_note : it.spice_level;
+          return it.quantity + '× ' + it.frankie_name + ': ' + detail;
+        })
+        .join(' | ');
+    var noteDisplay = [o.customer_name, o.customer_phone, o.table_or_note].filter(Boolean).join(' • ') || o.order_type;
+    return {
+      order_number: Number(o.order_number),
+      provisional_number: o.provisional_number ? Number(o.provisional_number) : Number(o.order_number),
+      cloud_doc_id: o.cloud_doc_id || '',
+      customer_uid: o.customer_uid || '',
+      pos_synced: Boolean(o.pos_synced),
+      cancel_requested: Boolean(o.cancel_requested),
+      cancel_rejected: Boolean(o.cancel_rejected),
+      order_type: o.order_type || 'Takeaway / Parcel',
+      customer_name: o.customer_name || 'Customer',
+      customer_display: o.customer_display || noteDisplay,
+      customer_phone: o.customer_phone || '',
+      table_or_note: o.table_or_note || '',
+      payment_method: o.payment_method || 'Cash on Delivery',
+      order_date: o.order_date || todayIso(),
+      time_label: o.time_label || nowTimeLabel(),
+      subtotal: Number(o.subtotal || 0),
+      gst: Number(o.gst || 0),
+      total: Number(o.total || 0),
+      status: o.status || 'Preparing',
+      tracker_step: step,
+      progress_pct: isCancelled ? 0 : Math.round(((step - 1) / 4) * 100),
+      can_cancel: o.status === 'Preparing' && step < 2,
+      steps: buildSteps(step, isCancelled),
+      items: items,
+      items_summary: itemsSummary,
+      customizations_summary: customSummary,
+    };
+  }
+
+  function encodeFsValue(val) {
+    if (val === null || val === undefined) return { nullValue: null };
+    if (typeof val === 'boolean') return { booleanValue: val };
+    if (typeof val === 'number') {
+      if (Number.isInteger(val)) return { integerValue: String(val) };
+      return { doubleValue: val };
+    }
+    if (Array.isArray(val)) {
+      return {
+        arrayValue: {
+          values: val.map(encodeFsValue),
+        },
+      };
+    }
+    if (typeof val === 'object') {
+      var fields = {};
+      Object.keys(val).forEach(function (k) {
+        if (val[k] !== undefined) {
+          fields[k] = encodeFsValue(val[k]);
+        }
+      });
+      return { mapValue: { fields: fields } };
+    }
+    return { stringValue: String(val) };
+  }
+
+  function decodeFsValue(v) {
+    if (!v || typeof v !== 'object') return null;
+    if ('nullValue' in v) return null;
+    if ('booleanValue' in v) return Boolean(v.booleanValue);
+    if ('integerValue' in v) return Number(v.integerValue);
+    if ('doubleValue' in v) return Number(v.doubleValue);
+    if ('stringValue' in v) return v.stringValue;
+    if ('timestampValue' in v) return v.timestampValue;
+    if ('arrayValue' in v) {
+      var vals = (v.arrayValue && v.arrayValue.values) || [];
+      return vals.map(decodeFsValue);
+    }
+    if ('mapValue' in v) {
+      return decodeFsFields((v.mapValue && v.mapValue.fields) || {});
+    }
+    return null;
+  }
+
+  function decodeFsFields(fields) {
+    var out = {};
+    if (!fields) return out;
+    Object.keys(fields).forEach(function (k) {
+      out[k] = decodeFsValue(fields[k]);
+    });
+    return out;
+  }
+
+  function delayMs(ms) {
+    return new Promise(function (resolve) {
+      setTimeout(resolve, ms);
+    });
+  }
+
+  function buildDefaultItems(imagePrefix) {
+    return [
+      {
+        id: 1,
+        name: 'Classic Veg Aloo Frankie',
+        category: 'Veg',
+        description: 'Butter-toasted roti filled with spiced potato masala, crunchy cabbage & onions, tangy mint chutney & eggless garlic mayo.',
+        ingredients_text: 'Frankie Roti / Wrap • Spiced Aloo Masala • Shredded Cabbage & Onion • Mint Coriander Chutney • Signature Frankie Masala • Salted Butter • Eggless Garlic Mayo',
+        selling_price: 70,
+        image_url: imagePrefix + 'classic-veg-aloo.jpg',
+        available_qty: 39,
+        is_bestseller: true,
+        prep_minutes: 8,
+        spice_tag: 'Medium',
+      },
+      {
+        id: 2,
+        name: 'Schezwan Paneer Frankie',
+        category: 'Paneer & Cheese',
+        description: 'Soft malai paneer cubes tossed in fiery Schezwan sauce with crisp shredded veggies, fresh mint chutney & toasted butter wrap.',
+        ingredients_text: 'Frankie Roti / Wrap • Malai Paneer Cubes • Spicy Schezwan Sauce • Shredded Cabbage & Onion • Mint Coriander Chutney • Signature Frankie Masala • Salted Butter',
+        selling_price: 120,
+        image_url: imagePrefix + 'schezwan-paneer.jpg',
+        available_qty: 23,
+        is_bestseller: true,
+        prep_minutes: 10,
+        spice_tag: 'Spicy',
+      },
+      {
+        id: 3,
+        name: 'Cheese Mayo Veg Frankie',
+        category: 'Paneer & Cheese',
+        description: 'Creamy eggless garlic mayo and melted grated cheese layered generously over spiced aloo masala and crunchy slaw.',
+        ingredients_text: 'Frankie Roti / Wrap • Spiced Aloo Masala • Processed Cheese (Grated) • Eggless Garlic Mayo • Shredded Cabbage & Onion • Mint Coriander Chutney • Signature Frankie Masala • Salted Butter',
+        selling_price: 100,
+        image_url: imagePrefix + 'cheese-mayo-veg.jpg',
+        available_qty: 39,
+        is_bestseller: false,
+        prep_minutes: 10,
+        spice_tag: 'Mild',
+      },
+      {
+        id: 4,
+        name: 'Tandoori Aloo Tikki Frankie',
+        category: 'Veg',
+        description: 'Smoky aloo tikki masala paired with spicy Schezwan kick, cooling mint coriander chutney, creamy mayo & toasted wrap.',
+        ingredients_text: 'Frankie Roti / Wrap • Spiced Aloo Masala • Eggless Garlic Mayo • Mint Coriander Chutney • Shredded Cabbage & Onion • Signature Frankie Masala • Salted Butter • Spicy Schezwan Sauce',
+        selling_price: 85,
+        image_url: imagePrefix + 'tandoori-aloo-tikki.jpg',
+        available_qty: 37,
+        is_bestseller: false,
+        prep_minutes: 10,
+        spice_tag: 'Spicy',
+      },
+      {
+        id: 5,
+        name: 'Classic Chesse Overload Frankie',
+        category: 'Paneer & Cheese',
+        description: 'Pure melted cheese heaven wrapped with crunchy cabbage, red onions and our signature tangy street-style masala.',
+        ingredients_text: 'Frankie Roti / Wrap • Processed Cheese (Grated) • Shredded Cabbage & Onion • Signature Frankie Masala',
+        selling_price: 110,
+        image_url: imagePrefix + 'cheese-overload.jpg',
+        available_qty: 74,
+        is_bestseller: false,
+        prep_minutes: 9,
+        spice_tag: 'Mild',
+      },
+      {
+        id: 6,
+        name: 'Franki Station Special',
+        category: 'Special',
+        description: 'Our #1 bestseller! Grilled malai paneer cubes + loaded melted cheese, crunchy slaw and extra signature Frankie masala.',
+        ingredients_text: 'Frankie Roti / Wrap • Malai Paneer Cubes • Processed Cheese (Grated) • Shredded Cabbage & Onion • Signature Frankie Masala',
+        selling_price: 150,
+        image_url: imagePrefix + 'station-special.jpg',
+        available_qty: 74,
+        is_bestseller: true,
+        prep_minutes: 12,
+        spice_tag: 'Medium',
+      },
+      {
+        id: 7,
+        name: 'Classic Veg Frankie',
+        category: 'Veg',
+        description: 'Traditional Mumbai-style potato masala roll seasoned with signature Frankie spice mix and rich salted butter.',
+        ingredients_text: 'Spiced Aloo Masala • Signature Frankie Masala • Salted Butter',
+        selling_price: 110,
+        image_url: imagePrefix + 'classic-veg.jpg',
+        available_qty: 342,
+        is_bestseller: false,
+        prep_minutes: 8,
+        spice_tag: 'Medium',
+      },
+    ];
+  }
+
+  function writeBootTag(id, val) {
+    var el = document.getElementById(id);
+    if (!el) {
+      el = document.createElement('script');
+      el.id = id;
+      el.type = 'application/json';
+      document.body.appendChild(el);
+    }
+    el.textContent = JSON.stringify(val);
+  }
+
+  function mount(opts) {
+    var storagePrefix = opts.storagePrefix || 'fs_app';
+    var imagePrefix = opts.imagePrefix || '/images/';
+    var authStorageKey = opts.authStorageKey || 'fs_auth_user_v1';
+    var loginPath = opts.loginPath || '/login.html';
+    var modeName = opts.modeName || 'cloud_live';
+    var customServerUrlGetter = opts.customServerUrlGetter || null;
+
+    var STORAGE_MENU = storagePrefix + '_menu_v1';
+    var STORAGE_NEXT_NUM = storagePrefix + '_next_num_v1';
+
+    function readAuthUser() {
+      try {
+        var raw = localStorage.getItem(authStorageKey);
+        if (!raw) return null;
+        var parsed = JSON.parse(raw);
+        if (parsed && parsed.uid && parsed.emailVerified) {
+          return parsed;
+        }
+      } catch (_err) {
+        return null;
+      }
+      return null;
+    }
+
+    var authUser = readAuthUser();
+    if (!authUser) {
+      document.documentElement.style.visibility = 'hidden';
+      window.location.replace(loginPath);
+      return;
+    }
+
+    var uidSuffix = String(authUser.uid || authUser.email || 'guest')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '_');
+    var STORAGE_ORDERS = storagePrefix + '_orders_v2_' + uidSuffix;
+    try {
+      localStorage.removeItem(storagePrefix + '_orders_v1');
+      localStorage.removeItem('fs_customer_order_nums_v1');
+      localStorage.removeItem('fs_customer_profile_v1');
+    } catch (_err) {}
+
+    function saveAuthUser(userObj) {
+      try {
+        localStorage.setItem(authStorageKey, JSON.stringify(userObj));
+      } catch (_err) {
+        // Ignore storage write errors
+      }
+    }
+
+    function clearAuthStorage() {
+      localStorage.removeItem(authStorageKey);
+      try {
+        localStorage.removeItem('fs_customer_active_tab_v1');
+        localStorage.removeItem('fs_customer_tracked_num_v2_' + uidSuffix);
+        localStorage.removeItem(PROFILE_STORAGE_KEY);
+      } catch (_err) {
+        // Ignore cleanup error
+      }
+    }
+
+    if (typeof opts.onLogout === 'function') {
+      if (typeof window.frankieCustomerLogout !== 'function') {
+        window.frankieCustomerLogout = opts.onLogout;
+      }
+    } else if (typeof window.frankieCustomerLogout !== 'function') {
+      window.frankieCustomerLogout = function () {
+        clearAuthStorage();
+        window.location.replace(loginPath);
+      };
+    }
+
+    var fbConfig = readJsonScript('firebase-web-config', {}) || {};
+    var nativeFetch = window.fetch ? window.fetch.bind(window) : null;
+
+    function getServerBaseUrl() {
+      var raw = '';
+      if (typeof customServerUrlGetter === 'function') {
+        raw = String(customServerUrlGetter() || '').trim();
+      }
+      if (!raw) {
+        raw = String(localStorage.getItem(CUSTOM_SERVER_KEY) || '').trim();
+      }
+      return raw.replace(/\/+$/, '');
+    }
+
+    function ensureSeeded() {
+      if (!localStorage.getItem(STORAGE_MENU)) {
+        localStorage.setItem(STORAGE_MENU, JSON.stringify(buildDefaultItems(imagePrefix)));
+      }
+      if (!localStorage.getItem(STORAGE_ORDERS)) {
+        // Start clean with zero dummy orders whenever Firebase project is configured
+        if (fbConfig && fbConfig.projectId && fbConfig.apiKey) {
+          localStorage.setItem(STORAGE_ORDERS, JSON.stringify([]));
+        } else {
+          var today = todayIso();
+          var seeded = [
+            formatOrder({
+              customer_uid: authUser.uid,
+              order_number: 113,
+              order_type: 'Takeaway / Parcel',
+              customer_name: 'Walk-in Customer',
+              order_date: today,
+              time_label: '12:39 pm',
+              subtotal: 110,
+              gst: 6,
+              total: 116,
+              status: 'Preparing',
+              tracker_step: 2,
+              items: [
+                {
+                  menu_item_id: 5,
+                  frankie_name: 'Classic Chesse Overload Frankie',
+                  unit_price: 110,
+                  quantity: 1,
+                  spice_level: 'Mild',
+                  custom_note: '',
+                  line_total: 110,
+                },
+              ],
+            }),
+            formatOrder({
+              customer_uid: authUser.uid,
+              order_number: 112,
+              order_type: 'Takeaway / Parcel',
+              customer_name: 'Aarav Patel',
+              customer_phone: '9876543210',
+              table_or_note: 'Pickup counter',
+              payment_method: 'UPI (PhonePe)',
+              order_date: today,
+              time_label: '12:22 pm',
+              subtotal: 110,
+              gst: 6,
+              total: 116,
+              status: 'Completed',
+              tracker_step: 5,
+              items: [
+                {
+                  menu_item_id: 7,
+                  frankie_name: 'Classic Veg Frankie',
+                  unit_price: 110,
+                  quantity: 1,
+                  spice_level: 'Medium',
+                  custom_note: '',
+                  line_total: 110,
+                },
+              ],
+            }),
+          ];
+          localStorage.setItem(STORAGE_ORDERS, JSON.stringify(seeded));
+        }
+      }
+      if (!localStorage.getItem(STORAGE_NEXT_NUM)) {
+        localStorage.setItem(STORAGE_NEXT_NUM, '114');
+      }
+    }
+
+    function getLocalMenuPayload() {
+      ensureSeeded();
+      var items = JSON.parse(localStorage.getItem(STORAGE_MENU) || '[]');
+      var orders = JSON.parse(localStorage.getItem(STORAGE_ORDERS) || '[]');
+      var nextNum = Number(localStorage.getItem(STORAGE_NEXT_NUM) || '114');
+      var prepCnt = orders.filter(function (o) {
+        return o.status === 'Preparing';
+      }).length;
+      return {
+        mode: modeName,
+        kitchen_status: 'Kitchen Open • 10–15 min prep',
+        preparing_count: prepCnt,
+        next_order_number: nextNum,
+        items: items,
+      };
+    }
+
+    function getOrdersList() {
+      ensureSeeded();
+      var list = JSON.parse(localStorage.getItem(STORAGE_ORDERS) || '[]');
+      return list
+        .filter(function (o) {
+          return Boolean(o.customer_uid) && o.customer_uid === authUser.uid;
+        })
+        .map(formatOrder);
+    }
+
+    function saveOrdersList(list) {
+      localStorage.setItem(STORAGE_ORDERS, JSON.stringify(list));
+    }
+
+    function resolveMenuItemImage(raw) {
+      if (raw.image_url && /^https?:\/\//i.test(raw.image_url)) return raw.image_url;
+      if (raw.image_name) return imagePrefix + raw.image_name;
+      if (raw.image_url) {
+        var clean = String(raw.image_url).replace(/^\/+images\//, '').replace(/^images\//, '');
+        return imagePrefix + clean;
+      }
+      return imagePrefix + 'classic-veg-aloo.jpg';
+    }
+
+    function ensureValidIdToken(forceRefresh) {
+      var latest = readAuthUser();
+      if (latest) authUser = latest;
+      if (!authUser || !authUser.idToken) return Promise.resolve(null);
+
+      var exp = Number(authUser.tokenExpiresAt || 0);
+      if (!forceRefresh && exp > Date.now() + 60000) {
+        return Promise.resolve(authUser.idToken);
+      }
+      if (!authUser.refreshToken || !fbConfig.apiKey || !nativeFetch) {
+        return Promise.resolve(authUser.idToken);
+      }
+
+      return nativeFetch('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(fbConfig.apiKey), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(authUser.refreshToken),
+      })
+        .then(function (r) {
+          return r.json().then(function (d) {
+            return { ok: r.ok, d: d };
+          });
+        })
+        .then(function (res) {
+          if (res.ok && res.d && res.d.id_token) {
+            authUser.idToken = res.d.id_token;
+            authUser.refreshToken = res.d.refresh_token || authUser.refreshToken;
+            authUser.tokenExpiresAt = Date.now() + Number(res.d.expires_in || 3600) * 1000;
+            saveAuthUser(authUser);
+          }
+          return authUser.idToken;
+        })
+        .catch(function () {
+          return authUser.idToken;
+        });
+    }
+
+    function hasFirestoreCloud() {
+      var u = readAuthUser() || authUser;
+      return Boolean(fbConfig && fbConfig.projectId && fbConfig.apiKey && u && u.idToken && nativeFetch);
+    }
+
+    function firestoreBase() {
+      return 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(fbConfig.projectId) + '/databases/(default)/documents';
+    }
+
+    function firestoreFetch(relPath, reqOpts, retryOnce) {
+      var doRetry = retryOnce !== false;
+      return ensureValidIdToken(false).then(function (token) {
+        if (!token) throw new Error('missing_cloud_token');
+        var headers = Object.assign(
+          {
+            Authorization: 'Bearer ' + token,
+            'Content-Type': 'application/json',
+          },
+          (reqOpts && reqOpts.headers) || {}
+        );
+        return nativeFetch(firestoreBase() + relPath, {
+          method: (reqOpts && reqOpts.method) || 'GET',
+          headers: headers,
+          body: reqOpts && reqOpts.body ? reqOpts.body : undefined,
+        }).then(function (res) {
+          if (res.status === 401 && doRetry && authUser && authUser.refreshToken) {
+            return ensureValidIdToken(true).then(function () {
+              return firestoreFetch(relPath, reqOpts, false);
+            });
+          }
+          return res.json().catch(function () {
+            return {};
+          }).then(function (json) {
+            return { ok: res.ok, status: res.status, json: json };
+          });
+        });
+      });
+    }
+
+    function directServerFetch(apiPath, optsArg) {
+      var base = getServerBaseUrl();
+      var mapped = apiPath.indexOf('/api/') === 0 ? apiPath.replace('/api/', '/customer-api/') : apiPath;
+      return ensureValidIdToken(false).then(function (token) {
+        var hdrs = Object.assign({}, (optsArg && optsArg.headers) || {});
+        if (token) hdrs.Authorization = 'Bearer ' + token;
+        return nativeFetch(base + mapped, {
+          method: (optsArg && optsArg.method) || 'GET',
+          headers: hdrs,
+          body: optsArg && optsArg.body ? optsArg.body : undefined,
+        }).then(function (res) {
+          if (apiPath.indexOf('/api/menu/') !== -1 && res.ok) {
+            return res.json().then(function (d) {
+              if (d && d.ok && d.menu && Array.isArray(d.menu.items)) {
+                d.menu.items = d.menu.items.map(function (it) {
+                  return Object.assign({}, it, { image_url: resolveMenuItemImage(it) });
+                });
+              }
+              return makeJsonResponse(d, res.status).then(function (wrapped) {
+                return wrapped;
+              });
+            });
+          }
+          return res;
+        });
+      });
+    }
+
+    function syncLiveMenuFromCloud() {
+      if (!hasFirestoreCloud()) {
+        return Promise.resolve(getLocalMenuPayload());
+      }
+      return firestoreFetch('/station_config/live_menu', { method: 'GET' })
+        .then(function (res) {
+          if (!res.ok || !res.json || !res.json.fields) {
+            return getLocalMenuPayload();
+          }
+          var payload = decodeFsFields(res.json.fields);
+          if (Array.isArray(payload.items) && payload.items.length) {
+            var normalized = payload.items.map(function (it) {
+              return Object.assign({}, it, {
+                image_url: resolveMenuItemImage(it),
+              });
+            });
+            localStorage.setItem(STORAGE_MENU, JSON.stringify(normalized));
+            if (payload.next_order_number) {
+              localStorage.setItem(STORAGE_NEXT_NUM, String(payload.next_order_number));
+            }
+            return {
+              mode: 'cloud_live',
+              kitchen_status: payload.kitchen_status || 'Kitchen Open • Live POS Sync',
+              preparing_count: Number(payload.preparing_count || 0),
+              next_order_number: Number(payload.next_order_number || localStorage.getItem(STORAGE_NEXT_NUM) || 114),
+              items: normalized,
+            };
+          }
+          return getLocalMenuPayload();
+        })
+        .catch(function () {
+          return getLocalMenuPayload();
+        });
+    }
+
+    function mergeCloudOrdersIntoLocal(cloudDocs) {
+      var local = getOrdersList();
+      var byDocId = {};
+      cloudDocs.forEach(function (cd) {
+        if (cd.cloud_doc_id) byDocId[cd.cloud_doc_id] = true;
+      });
+      // Keep only authoritative Firestore docs for this customer UID plus unsynced offline pending orders of this user
+      var merged = cloudDocs.map(function (cd) {
+        return formatOrder(Object.assign({ customer_uid: authUser.uid }, cd));
+      });
+      local.forEach(function (lo) {
+        if (lo.customer_uid && lo.customer_uid !== authUser.uid) return;
+        if (!lo.cloud_doc_id && hasFirestoreCloud()) return;
+        if (lo.cloud_doc_id && !byDocId[lo.cloud_doc_id] && !lo.pos_synced) {
+          merged.push(formatOrder(lo));
+        }
+      });
+
+      merged.sort(function (a, b) {
+        return Number(b.order_number || 0) - Number(a.order_number || 0);
+      });
+      saveOrdersList(merged.slice(0, 50));
+      return merged;
+    }
+
+    function fetchCloudOrdersForUser() {
+      if (!hasFirestoreCloud()) {
+        return Promise.resolve(getOrdersList());
+      }
+      var queryBody = {
+        structuredQuery: {
+          from: [{ collectionId: 'customer_orders' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'customer_uid' },
+              op: 'EQUAL',
+              value: encodeFsValue(authUser.uid),
+            },
+          },
+          limit: 40,
+        },
+      };
+      return firestoreFetch(':runQuery', {
+        method: 'POST',
+        body: JSON.stringify(queryBody),
+      })
+        .then(function (res) {
+          if (!res.ok || !Array.isArray(res.json)) {
+            return getOrdersList();
+          }
+          var docs = [];
+          res.json.forEach(function (row) {
+            if (row && row.document && row.document.fields) {
+              var parsed = decodeFsFields(row.document.fields);
+              if (!parsed.cloud_doc_id && row.document.name) {
+                var parts = row.document.name.split('/');
+                parsed.cloud_doc_id = parts[parts.length - 1];
+              }
+              docs.push(parsed);
+            }
+          });
+          return mergeCloudOrdersIntoLocal(docs);
+        })
+        .catch(function () {
+          return getOrdersList();
+        });
+    }
+
+    function findLocalOrderByNumber(orderNum) {
+      var list = getOrdersList();
+      for (var i = 0; i < list.length; i++) {
+        if (Number(list[i].order_number) === Number(orderNum) || Number(list[i].provisional_number) === Number(orderNum)) {
+          return { list: list, idx: i, order: list[i] };
+        }
+      }
+      return { list: list, idx: -1, order: null };
+    }
+
+    function restoreLocalMenuForItems(items) {
+      var menuNow = JSON.parse(localStorage.getItem(STORAGE_MENU) || '[]');
+      var mById = {};
+      menuNow.forEach(function (m) {
+        mById[m.id] = m;
+      });
+      (items || []).forEach(function (it) {
+        var q = Number(it.quantity || 0);
+        if (it.menu_item_id && mById[it.menu_item_id] && q > 0) {
+          mById[it.menu_item_id].available_qty = Number(mById[it.menu_item_id].available_qty || 0) + q;
+        }
+      });
+      localStorage.setItem(STORAGE_MENU, JSON.stringify(menuNow));
+    }
+
+    function placeOrderCloudOrLocal(body) {
+      var custName = String(body.customer_name || '').trim();
+      if (!custName) {
+        return makeJsonResponse({ ok: false, error: 'Please enter your name so we can call out your order token.' }, 400);
+      }
+      var itemsReq = body.items || [];
+      if (!itemsReq.length) {
+        return makeJsonResponse({ ok: false, error: 'Your cart is empty. Add at least one Frankie to order.' }, 400);
+      }
+
+      var menuItems = JSON.parse(localStorage.getItem(STORAGE_MENU) || '[]');
+      var byId = {};
+      menuItems.forEach(function (m) {
+        byId[m.id] = m;
+      });
+
+      var neededById = {};
+      itemsReq.forEach(function (r) {
+        var q = Number(r.quantity || 0);
+        if (q > 0) neededById[r.menu_item_id] = (neededById[r.menu_item_id] || 0) + q;
+      });
+
+      for (var mid in neededById) {
+        var m = byId[mid];
+        if (!m) return makeJsonResponse({ ok: false, error: 'Selected Frankie unavailable.' }, 400);
+        if (Number(m.available_qty || 0) < neededById[mid]) {
+          return makeJsonResponse({ ok: false, error: 'Only ' + m.available_qty + ' left for ' + m.name + '.' }, 400);
+        }
+      }
+
+      var subtotal = 0;
+      var lineItems = [];
+      itemsReq.forEach(function (r) {
+        var q = Number(r.quantity || 0);
+        if (q <= 0) return;
+        var item = byId[r.menu_item_id];
+        var lineTotal = Number(item.selling_price) * q;
+        subtotal += lineTotal;
+        lineItems.push({
+          menu_item_id: item.id,
+          frankie_name: item.name,
+          unit_price: Number(item.selling_price),
+          quantity: q,
+          spice_level: r.spice_level || 'Medium',
+          custom_note: r.custom_note || '',
+          line_total: lineTotal,
+        });
+      });
+
+      var gst = Math.round(subtotal * 0.05);
+      var orders = getOrdersList();
+      var nextNum = Number(localStorage.getItem(STORAGE_NEXT_NUM) || '114');
+      var docId = 'app_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+
+      var rawOrder = {
+        cloud_doc_id: docId,
+        customer_uid: authUser.uid,
+        customer_email: authUser.email || '',
+        order_number: nextNum,
+        provisional_number: nextNum,
+        order_type: body.order_type || 'Takeaway / Parcel',
+        customer_name: custName,
+        customer_phone: body.customer_phone || '',
+        table_or_note: body.table_or_note || '',
+        payment_method: body.payment_method || 'Cash on Delivery',
+        order_date: todayIso(),
+        time_label: nowTimeLabel(),
+        subtotal: subtotal,
+        gst: gst,
+        total: subtotal + gst,
+        status: 'Preparing',
+        tracker_step: 1,
+        pos_synced: false,
+        cancel_requested: false,
+        cancel_rejected: false,
+        items: lineItems,
+        created_at_iso: new Date().toISOString(),
+      };
+
+      function commitLocalOrder(finalRaw) {
+        for (var k in neededById) {
+          byId[k].available_qty = Math.max(0, Number(byId[k].available_qty || 0) - neededById[k]);
+        }
+        localStorage.setItem(STORAGE_MENU, JSON.stringify(menuItems));
+        var fmtOrd = formatOrder(finalRaw);
+        orders = getOrdersList().filter(function (o) {
+          return (!fmtOrd.cloud_doc_id || o.cloud_doc_id !== fmtOrd.cloud_doc_id) && o.order_number !== fmtOrd.order_number;
+        });
+        orders.unshift(fmtOrd);
+        saveOrdersList(orders);
+        localStorage.setItem(STORAGE_NEXT_NUM, String(Math.max(nextNum + 1, fmtOrd.order_number + 1)));
+        return makeJsonResponse({ ok: true, order: fmtOrd, menu: getLocalMenuPayload() }, 200);
+      }
+
+      if (!hasFirestoreCloud()) {
+        return commitLocalOrder(rawOrder);
+      }
+
+      return firestoreFetch('/customer_orders?documentId=' + encodeURIComponent(docId), {
+        method: 'POST',
+        body: JSON.stringify({ fields: encodeFsValue(rawOrder).mapValue.fields }),
+      })
+        .then(function (createRes) {
+          if (!createRes.ok) {
+            return commitLocalOrder(rawOrder);
+          }
+
+          // Give live POS laptop up to ~2.4s to sync & stamp official order_number
+          function pollSynced(attemptsLeft) {
+            if (attemptsLeft <= 0) {
+              return commitLocalOrder(rawOrder);
+            }
+            return delayMs(800).then(function () {
+              return firestoreFetch('/customer_orders/' + encodeURIComponent(docId), { method: 'GET' });
+            }).then(function (getRes) {
+              if (getRes.ok && getRes.json && getRes.json.fields) {
+                var fresh = decodeFsFields(getRes.json.fields);
+                fresh.cloud_doc_id = fresh.cloud_doc_id || docId;
+                if (fresh.pos_synced) {
+                  if (fresh.status === 'Cancelled' && fresh.cancel_reason) {
+                    return makeJsonResponse({ ok: false, error: fresh.cancel_reason }, 400);
+                  }
+                  return commitLocalOrder(fresh);
+                }
+              }
+              return pollSynced(attemptsLeft - 1);
+            });
+          }
+
+          return pollSynced(3);
+        })
+        .catch(function () {
+          return commitLocalOrder(rawOrder);
+        });
+    }
+
+    function cancelOrderCloudOrLocal(cancelNum) {
+      var foundInfo = findLocalOrderByNumber(cancelNum);
+      if (foundInfo.idx === -1) {
+        return makeJsonResponse({ ok: false, code: 'not_found', error: 'Order #' + cancelNum + ' was not found.' }, 404);
+      }
+      var targetOrd = foundInfo.order;
+      if (targetOrd.status === 'Cancelled') {
+        return makeJsonResponse({ ok: false, code: 'already_cancelled', error: 'Order #' + cancelNum + ' is already cancelled.', order: targetOrd }, 400);
+      }
+      if (targetOrd.status === 'Completed' || Number(targetOrd.tracker_step || 1) >= 2) {
+        return makeJsonResponse({ ok: false, code: 'order_preparing', error: 'Order is preparing', order: targetOrd }, 409);
+      }
+
+      function applyLocalCancel(updatedFields) {
+        restoreLocalMenuForItems(targetOrd.items);
+        var updatedOrd = formatOrder(Object.assign({}, targetOrd, updatedFields || {}, { status: 'Cancelled' }));
+        var curList = getOrdersList();
+        var i2 = curList.findIndex(function (o) {
+          return (updatedOrd.cloud_doc_id && o.cloud_doc_id === updatedOrd.cloud_doc_id) || Number(o.order_number) === Number(cancelNum);
+        });
+        if (i2 >= 0) curList[i2] = updatedOrd;
+        saveOrdersList(curList);
+        return makeJsonResponse({ ok: true, order: updatedOrd, menu: getLocalMenuPayload() }, 200);
+      }
+
+      if (!targetOrd.cloud_doc_id || !hasFirestoreCloud()) {
+        return applyLocalCancel({});
+      }
+
+      var docPath = '/customer_orders/' + encodeURIComponent(targetOrd.cloud_doc_id);
+      return firestoreFetch(docPath, { method: 'GET' })
+        .then(function (getRes) {
+          if (!getRes.ok || !getRes.json || !getRes.json.fields) {
+            return applyLocalCancel({});
+          }
+          var live = decodeFsFields(getRes.json.fields);
+          live.cloud_doc_id = targetOrd.cloud_doc_id;
+          if (live.status === 'Cancelled') {
+            return applyLocalCancel(live);
+          }
+          if (live.status === 'Completed' || Number(live.tracker_step || 1) >= 2) {
+            var prepFmt = formatOrder(live);
+            var cur = getOrdersList();
+            cur[foundInfo.idx] = prepFmt;
+            saveOrdersList(cur);
+            return makeJsonResponse({ ok: false, code: 'order_preparing', error: 'Order is preparing', order: prepFmt }, 409);
+          }
+          if (!live.pos_synced) {
+            return firestoreFetch(docPath + '?updateMask.fieldPaths=status', {
+              method: 'PATCH',
+              body: JSON.stringify({ fields: encodeFsValue({ status: 'Cancelled' }).mapValue.fields }),
+            }).then(function () {
+              return applyLocalCancel(live);
+            });
+          }
+
+          return firestoreFetch(
+            docPath + '?updateMask.fieldPaths=cancel_requested&updateMask.fieldPaths=cancel_requested_at',
+            {
+              method: 'PATCH',
+              body: JSON.stringify({
+                fields: encodeFsValue({
+                  cancel_requested: true,
+                  cancel_requested_at: new Date().toISOString(),
+                }).mapValue.fields,
+              }),
+            }
+          ).then(function () {
+            function waitCancelAck(attemptsLeft) {
+              if (attemptsLeft <= 0) {
+                var pendingOrd = formatOrder(Object.assign({}, live, { cancel_requested: true }));
+                return makeJsonResponse({
+                  ok: false,
+                  code: 'cancel_queued',
+                  error: 'Cancellation sent to kitchen counter — wait a moment to confirm.',
+                  order: pendingOrd,
+                }, 409);
+              }
+              return delayMs(950).then(function () {
+                return firestoreFetch(docPath, { method: 'GET' });
+              }).then(function (ackRes) {
+                if (ackRes.ok && ackRes.json && ackRes.json.fields) {
+                  var ack = decodeFsFields(ackRes.json.fields);
+                  ack.cloud_doc_id = targetOrd.cloud_doc_id;
+                  if (ack.status === 'Cancelled') {
+                    return applyLocalCancel(ack);
+                  }
+                  if (ack.cancel_rejected || Number(ack.tracker_step || 1) >= 2 || ack.status === 'Completed') {
+                    var rejFmt = formatOrder(ack);
+                    var cur = getOrdersList();
+                    cur[foundInfo.idx] = rejFmt;
+                    saveOrdersList(cur);
+                    return makeJsonResponse({ ok: false, code: 'order_preparing', error: 'Order is preparing', order: rejFmt }, 409);
+                  }
+                }
+                return waitCancelAck(attemptsLeft - 1);
+              });
+            }
+            return waitCancelAck(3);
+          });
+        })
+        .catch(function () {
+          return applyLocalCancel({});
+        });
+    }
+
+    var trackPathMatch = String(window.location.pathname || '').match(/\/orders\/(\d+)\/track\/?/);
+    var initialOrders = getOrdersList();
+    var trackedInitial = trackPathMatch
+      ? initialOrders.find(function (o) {
+          return Number(o.order_number) === Number(trackPathMatch[1]);
+        }) || null
+      : null;
+
+    writeBootTag('initial-menu-data', getLocalMenuPayload());
+    writeBootTag('initial-orders-data', initialOrders);
+    writeBootTag('initial-tab-data', trackedInitial ? 'track' : 'menu');
+    writeBootTag('initial-tracked-data', trackedInitial);
+    writeBootTag('initial-user-data', {
+      authenticated: true,
+      uid: authUser.uid || '',
+      name: authUser.name || 'Customer',
+      email: authUser.email || '',
+      role: authUser.role || 'customer',
+      role_label: authUser.role_label || 'Verified Member',
+    });
+
+    window.fetch = function (url, fetchOpts) {
+      var urlStr = String(url || '');
+      var serverBase = getServerBaseUrl();
+
+      if (serverBase && urlStr.indexOf('/api/') === 0) {
+        return directServerFetch(urlStr, fetchOpts);
+      }
+
+      if (urlStr.indexOf('/api/menu/') !== -1) {
+        return syncLiveMenuFromCloud().then(function (menuData) {
+          return makeJsonResponse({ ok: true, menu: menuData }, 200);
+        });
+      }
+
+      if (urlStr.indexOf('/api/orders/place/') !== -1) {
+        try {
+          var body = JSON.parse((fetchOpts && fetchOpts.body) || '{}');
+          return placeOrderCloudOrLocal(body);
+        } catch (_err) {
+          return makeJsonResponse({ ok: false, error: 'Could not process order.' }, 400);
+        }
+      }
+
+      if (urlStr.indexOf('/api/orders/lookup/') !== -1) {
+        var qMatch = urlStr.match(/[?&]q=([^&]*)/);
+        var qVal = qMatch ? decodeURIComponent(qMatch[1]).trim().toLowerCase() : '';
+        return fetchCloudOrdersForUser().then(function (all) {
+          var filtered = !qVal
+            ? all
+            : all.filter(function (o) {
+                return (
+                  String(o.order_number) === qVal.replace(/^#/, '') ||
+                  (o.customer_name || '').toLowerCase().indexOf(qVal) !== -1 ||
+                  (o.customer_phone || '').indexOf(qVal) !== -1
+                );
+              });
+          return makeJsonResponse({ ok: true, orders: filtered }, 200);
+        });
+      }
+
+      var cancelMatch = urlStr.match(/\/api\/orders\/(\d+)\/cancel\/?/);
+      if (cancelMatch) {
+        return cancelOrderCloudOrLocal(Number(cancelMatch[1]));
+      }
+
+      var detailMatch = urlStr.match(/\/api\/orders\/(\d+)\/?/);
+      if (detailMatch) {
+        var targetNum = Number(detailMatch[1]);
+        var hit = findLocalOrderByNumber(targetNum);
+        if (hit.order && hit.order.cloud_doc_id && hasFirestoreCloud()) {
+          return firestoreFetch('/customer_orders/' + encodeURIComponent(hit.order.cloud_doc_id), { method: 'GET' })
+            .then(function (res) {
+              if (res.ok && res.json && res.json.fields) {
+                var fresh = decodeFsFields(res.json.fields);
+                fresh.cloud_doc_id = hit.order.cloud_doc_id;
+                var fmt = formatOrder(Object.assign({}, hit.order, fresh));
+                var cur = getOrdersList();
+                cur[hit.idx] = fmt;
+                saveOrdersList(cur);
+                return makeJsonResponse({ ok: true, order: fmt }, 200);
+              }
+              return makeJsonResponse({ ok: true, order: hit.order }, 200);
+            })
+            .catch(function () {
+              return makeJsonResponse({ ok: true, order: hit.order }, 200);
+            });
+        }
+        return fetchCloudOrdersForUser().then(function (allNow) {
+          var found = allNow.find(function (o) {
+            return Number(o.order_number) === targetNum || Number(o.provisional_number) === targetNum;
+          });
+          if (!found) {
+            return makeJsonResponse({ ok: false, error: 'Order #' + targetNum + ' was not found.' }, 404);
+          }
+          return makeJsonResponse({ ok: true, order: found }, 200);
+        });
+      }
+
+      return nativeFetch ? nativeFetch(url, fetchOpts) : Promise.reject(new Error('Unsupported request'));
+    };
+
+    if (typeof opts.extraDomInit === 'function') {
+      document.addEventListener('DOMContentLoaded', function () {
+        opts.extraDomInit({
+          clearAuthStorage: clearAuthStorage,
+          customServerKey: CUSTOM_SERVER_KEY,
+        });
+      });
+    }
+  }
+
+  window.FrankieCloudBridge = {
+    mount: mount,
+  };
+})();

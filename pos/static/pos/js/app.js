@@ -394,6 +394,7 @@
             <div>
               <div class="kitchen-order-id">#${o.order_number} • ${escapeHtml(o.order_type)}${o.source === 'Customer App' ? '<span class="online-source-pill">📱 Customer App</span>' : ''}</div>
               <div class="kitchen-order-items">${escapeHtml(o.time_label)}${o.customer_display && o.customer_display !== o.order_type ? ` • <strong>${escapeHtml(o.customer_display)}</strong>` : ''} — ${escapeHtml(o.items_summary)}</div>
+              ${o.customizations_summary ? `<div class="kitchen-order-custom">Customize: ${escapeHtml(o.customizations_summary)}</div>` : ''}
             </div>
             <div class="kitchen-actions">
               <button type="button" class="btn-track-soft js-track-order" data-order="${o.order_number}" data-from="pos">Track</button>
@@ -793,7 +794,10 @@
               <div class="order-num-bold">#${o.order_number}${o.source === 'Customer App' ? '<span class="online-source-pill">App</span>' : ''}</div>
               <div class="order-meta-sub">${escapeHtml(o.time_label)}<br>${escapeHtml(o.order_type)}${o.customer_display && o.customer_display !== o.order_type ? `<br>${escapeHtml(o.customer_display)}` : ''}</div>
             </td>
-            <td style="font-size:12.5px;color:#1e293b;max-width:175px;">${escapeHtml(o.items_summary)}</td>
+            <td style="font-size:12.5px;color:#1e293b;max-width:210px;">
+              <div>${escapeHtml(o.items_summary)}</div>
+              ${o.customizations_summary ? `<div class="history-custom-sub">${escapeHtml(o.customizations_summary)}</div>` : ''}
+            </td>
             <td class="price-cell">₹${o.total}</td>
             <td><span class="status-pill ${stCls}">${escapeHtml(o.status)}</span></td>
             <td class="text-right">
@@ -1041,6 +1045,20 @@
         (it) => `<span class="tracker-frankie-pill">🔥 ${it.quantity}× ${escapeHtml(it.frankie_name)}</span>`
       )
       .join('');
+    const customItemsHtml = (order.items || [])
+      .map((it) => {
+        const spice = (it.spice_level || 'Medium').trim() || 'Medium';
+        const note = (it.custom_note || '').trim();
+        const extra = note ? `${spice} • ${note}` : spice;
+        const isCustom = Boolean(note) || spice !== 'Medium';
+        return `
+          <div class="tracker-custom-row">
+            <span class="tracker-custom-item">${it.quantity}× ${escapeHtml(it.frankie_name)}</span>
+            <span class="tracker-custom-pill ${isCustom ? 'is-custom' : ''}">${escapeHtml(extra)}</span>
+          </div>
+        `;
+      })
+      .join('');
 
     const isCancelled = order.status === 'Cancelled';
     const isCompleted = !isCancelled && (order.status === 'Completed' || curStep >= 5);
@@ -1098,6 +1116,17 @@
             </div>
             <div class="tracker-items-pills">${itemsPills}</div>
           </div>
+
+          <div class="tracker-info-box tracker-info-box-custom">
+            <div class="tracker-info-lbl">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 20h9"/>
+                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+              </svg>
+              <span>CUSTOMIZATIONS</span>
+            </div>
+            <div class="tracker-custom-list">${customItemsHtml || '<span class="tracker-custom-pill">Standard (Medium)</span>'}</div>
+          </div>
         </div>
       </div>
 
@@ -1151,19 +1180,23 @@
     document.getElementById('receipt-modal-title').textContent = `Order #${order.order_number} Receipt`;
     const noteDisplay = order.customer_note ? order.customer_note : order.order_type;
     const linesHtml = order.items
-      .map(
-        (it) => `
+      .map((it) => {
+        const extra = [it.spice_level, it.custom_note].filter(Boolean).join(' • ');
+        return `
         <div class="receipt-line">
-          <span>${it.quantity}× ${escapeHtml(it.frankie_name)}</span>
+          <span>
+            <div>${it.quantity}× ${escapeHtml(it.frankie_name)}</div>
+            ${extra ? `<div style="font-size:11px;color:#c2410c;">${escapeHtml(extra)}</div>` : ''}
+          </span>
           <strong>₹${it.line_total}</strong>
         </div>
-      `
-      )
+      `;
+      })
       .join('');
 
     document.getElementById('receipt-paper').innerHTML = `
       <div class="receipt-brand">🔥 FRANKIE STATION</div>
-      <div class="receipt-meta">${escapeHtml(order.order_type)} • ${escapeHtml(order.time_label)}</div>
+      <div class="receipt-meta">${escapeHtml(order.order_type)} • ${escapeHtml(order.time_label)}${order.payment_method && order.payment_method !== 'Counter POS' ? ` • ${escapeHtml(order.payment_method)}` : ''}</div>
       <div class="receipt-meta">Customer / Note: ${escapeHtml(noteDisplay)}</div>
       <div class="receipt-items-box">${linesHtml}</div>
       <div class="receipt-line receipt-line-muted">

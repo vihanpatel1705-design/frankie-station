@@ -2,13 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" id="meta-theme-color" content="#F7F1E7" />
+  <meta name="color-scheme" content="light dark" />
   <title>Sign Up — Frankie Station Customer App</title>
+  <script>(function(){try{var t=localStorage.getItem('fs_customer_theme_v1')||'beige';var r=(t==='system')?((window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'):t;if(r!=='dark'&&r!=='light'&&r!=='beige')r='beige';document.documentElement.setAttribute('data-theme',r==='beige'?'':r);document.documentElement.style.colorScheme=(r==='dark')?'dark':'light';var c=(r==='dark')?'#120F0D':(r==='light'?'#FFFFFF':'#F7F1E7');var m=document.getElementById('meta-theme-color');if(m)m.setAttribute('content',c);if(window.FrankieAndroidBridge&&typeof window.FrankieAndroidBridge.setSystemTheme==='function'){window.FrankieAndroidBridge.setSystemTheme(r);}}catch(_e){}})();</script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/customer.css?v=9def633b6f" />
-  <meta name="theme-color" content="#F7F1E7" />
+  <link rel="stylesheet" href="/css/customer.css?v=005f361479" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Frankie Station" />
@@ -165,7 +167,7 @@
   <script id="firebase-configured" type="application/json">true</script>
   <script id="firebase-setup-hint" type="application/json">"Add FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, FIREBASE_PROJECT_ID, and FIREBASE_APP_ID in Netlify -> Site configuration -> Environment variables, then trigger a redeploy."</script>
   <script id="auth-next-url" type="application/json">"/index.html"</script>
-  <script type="module" src="/js/netlify_auth.js?v=9def633b6f"></script>
+  <script type="module" src="/js/netlify_auth.js?v=005f361479"></script>
   <script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script>
 </body>
 </html>
