@@ -47,7 +47,7 @@ service cloud.firestore {
         && request.resource.data.customer_uid == resource.data.customer_uid
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['cancel_requested', 'cancel_requested_at', 'status'])
-        && resource.data.tracker_step < 2;
+        && resource.data.status == 'Preparing';
     }
   }
 }"""
@@ -144,9 +144,7 @@ def _pull_pending_orders(db):
     for snap in snaps:
         doc_id = snap.id
         data = snap.to_dict() or {}
-        if data.get('status') == 'Cancelled':
-            snap.reference.set({'pos_synced': True, 'synced_at_iso': _now_iso()}, merge=True)
-            continue
+        was_pre_cancelled = data.get('status') == 'Cancelled'
 
         note_text = _format_online_customer_note(data)
         pay_method = str(data.get('payment_method') or 'Cash on Delivery').strip()[:80] or 'Cash on Delivery'
@@ -160,6 +158,13 @@ def _pull_pending_orders(db):
                 log_suffix=' (Customer App)',
                 payment_method=pay_method,
             )
+            if was_pre_cancelled and order.status != 'Cancelled':
+                order = cancel_pos_order_atomic(
+                    order_number=order.order_number,
+                    external_ref=doc_id,
+                    allow_completed=False,
+                    log_title=f'Order #{order.order_number} Cancelled (Customer App)',
+                )
             serialized = serialize_order_for_customer(order)
             cloud_patch = {
                 'pos_synced': True,
@@ -174,6 +179,9 @@ def _pull_pending_orders(db):
                 'customizations_summary': serialized.get('customizations_summary', ''),
                 'synced_at_iso': _now_iso(),
             }
+            if was_pre_cancelled:
+                cloud_patch['cancel_requested'] = False
+                cloud_patch['cancel_rejected'] = False
             snap.reference.set(cloud_patch, merge=True)
             if not already_existed:
                 menu_changed = True
@@ -211,7 +219,7 @@ def _process_cancel_requests(db):
             order = cancel_pos_order_atomic(
                 order_number=ord_num,
                 external_ref=doc_id,
-                require_step_one=True,
+                allow_completed=False,
                 log_title=f'Order #{ord_num or ""} Cancelled (Customer App)'.replace('  ', ' ').strip(),
             )
             snap.reference.set(
@@ -237,11 +245,11 @@ def _process_cancel_requests(db):
                     },
                     merge=True,
                 )
-            elif exc.code == 'order_preparing' and exc.order is not None:
+            elif exc.code in ('order_preparing', 'order_completed') and exc.order is not None:
                 snap.reference.set(
                     {
                         'status': exc.order.status,
-                        'tracker_step': max(1, min(5, int(exc.order.tracker_step or 2))),
+                        'tracker_step': max(1, min(5, int(exc.order.tracker_step or 5))),
                         'cancel_requested': False,
                         'cancel_rejected': True,
                         'updated_at_iso': _now_iso(),
@@ -317,7 +325,7 @@ def push_order_to_cloud(order):
         return False
 
 
-def sync_with_cloud(force=False, force_menu=False, min_poll_interval=2.5):
+def sync_with_cloud(force=False, force_menu=False, min_poll_interval=1.8):
     """
     Bidirectional sync step: pull unsynced customer orders & cancel requests, then update live menu.
 

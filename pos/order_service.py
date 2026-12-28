@@ -205,7 +205,7 @@ def serialize_order_for_customer(order):
         'status': order.status,
         'tracker_step': step,
         'tracker_label': 'Cancelled & Refunded' if is_cancelled else current_obj['label'],
-        'can_cancel': order.status == 'Preparing' and step < 2,
+        'can_cancel': order.status == 'Preparing',
         'steps': steps,
         'items': items,
         'items_summary': ', '.join(f"{it['quantity']}× {it['frankie_name']}" for it in items),
@@ -377,8 +377,8 @@ def create_pos_order_atomic(
         return order, False
 
 
-def cancel_pos_order_atomic(order_number=None, external_ref=None, require_step_one=False, log_title=None):
-    """Cancel an order atomically and restore BOM raw ingredients back to live inventory."""
+def cancel_pos_order_atomic(order_number=None, external_ref=None, require_step_one=False, allow_completed=True, log_title=None):
+    """Cancel an order atomically and record its consumed BOM ingredients under Wastage & Variance Loss."""
     with transaction.atomic():
         qs = Order.objects.select_for_update()
         order = None
@@ -397,39 +397,54 @@ def cancel_pos_order_atomic(order_number=None, external_ref=None, require_step_o
                 order=order,
             )
 
-        if require_step_one and (order.status != 'Preparing' or int(order.tracker_step or 1) >= 2):
+        if order.status == 'Cancelled':
             raise OrderActionError(
-                'Order is preparing',
-                code='order_preparing',
+                'Order is already cancelled',
+                code='already_cancelled',
+                status_code=400,
+                order=order,
+            )
+        if not allow_completed and order.status == 'Completed':
+            raise OrderActionError(
+                'Order is already completed',
+                code='order_completed',
                 status_code=409,
                 order=order,
             )
 
         payload = order.deducted_payload or {}
-        restored_pairs = []
+        wasted_pairs = []
+        loss_val = 0.0
         if payload:
             ing_ids = [int(k) for k in payload.keys()]
             ing_map = {str(ing.id): ing for ing in Ingredient.objects.select_for_update().filter(id__in=ing_ids)}
             for iid, amt in payload.items():
                 ing = ing_map.get(iid)
-                if ing and float(amt) > 0:
-                    ing.current_stock = round(ing.current_stock + float(amt), 4)
-                    ing.save(update_fields=['current_stock'])
-                    restored_pairs.append((ing, float(amt)))
+                amt_float = float(amt or 0.0)
+                if ing and amt_float > 0:
+                    loss_val += amt_float * float(ing.cost_per_unit)
+                    wasted_pairs.append((ing, amt_float))
+        loss_val = round(loss_val, 4)
+
+        if loss_val > 0:
+            meta = get_or_create_meta(for_update=True)
+            meta.wastage_loss = round(float(meta.wastage_loss) + loss_val, 4)
+            meta.save(update_fields=['wastage_loss'])
 
         order.status = 'Cancelled'
         order.save(update_fields=['status'])
 
         desc = (
-            build_deduction_text(restored_pairs, 'Restored')
-            if restored_pairs
-            else f'Cancelled Order #{order.order_number} (no stock items to restore)'
+            f"{build_deduction_text(wasted_pairs, 'Wasted')} • Loss ₹{round_half_up(loss_val)}"
+            if wasted_pairs
+            else f'Cancelled Order #{order.order_number} (no BOM stock to record as waste)'
         )
         StockLog.objects.create(
-            log_type='Restock',
-            title=log_title or f'Order #{order.order_number} Cancelled & Refunded',
+            log_type='Waste',
+            title=log_title or f'Order #{order.order_number} Cancelled (Wastage)',
             description=desc,
             time_label=now_time_label(),
+            cost_impact=loss_val,
             order_number=order.order_number,
             customer_label=order.customer_display_name,
         )

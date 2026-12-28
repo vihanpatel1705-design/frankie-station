@@ -117,7 +117,7 @@
       status: o.status || 'Preparing',
       tracker_step: step,
       progress_pct: isCancelled ? 0 : Math.round(((step - 1) / 4) * 100),
-      can_cancel: o.status === 'Preparing' && step < 2,
+      can_cancel: o.status === 'Preparing',
       steps: buildSteps(step, isCancelled),
       items: items,
       items_summary: itemsSummary,
@@ -550,6 +550,7 @@
         return nativeFetch(firestoreBase() + relPath, {
           method: (reqOpts && reqOpts.method) || 'GET',
           headers: headers,
+          cache: 'no-store',
           body: reqOpts && reqOpts.body ? reqOpts.body : undefined,
         }).then(function (res) {
           if (res.status === 401 && doRetry && authUser && authUser.refreshToken) {
@@ -867,12 +868,11 @@
       if (targetOrd.status === 'Cancelled') {
         return makeJsonResponse({ ok: false, code: 'already_cancelled', error: 'Order #' + cancelNum + ' is already cancelled.', order: targetOrd }, 400);
       }
-      if (targetOrd.status === 'Completed' || Number(targetOrd.tracker_step || 1) >= 2) {
-        return makeJsonResponse({ ok: false, code: 'order_preparing', error: 'Order is preparing', order: targetOrd }, 409);
+      if (targetOrd.status === 'Completed') {
+        return makeJsonResponse({ ok: false, code: 'order_completed', error: 'Order is already completed', order: targetOrd }, 409);
       }
 
       function applyLocalCancel(updatedFields) {
-        restoreLocalMenuForItems(targetOrd.items);
         var updatedOrd = formatOrder(Object.assign({}, targetOrd, updatedFields || {}, { status: 'Cancelled' }));
         var curList = getOrdersList();
         var i2 = curList.findIndex(function (o) {
@@ -898,69 +898,85 @@
           if (live.status === 'Cancelled') {
             return applyLocalCancel(live);
           }
-          if (live.status === 'Completed' || Number(live.tracker_step || 1) >= 2) {
-            var prepFmt = formatOrder(live);
+          if (live.status === 'Completed') {
+            var compFmt = formatOrder(live);
             var cur = getOrdersList();
-            cur[foundInfo.idx] = prepFmt;
+            cur[foundInfo.idx] = compFmt;
             saveOrdersList(cur);
-            return makeJsonResponse({ ok: false, code: 'order_preparing', error: 'Order is preparing', order: prepFmt }, 409);
+            return makeJsonResponse({ ok: false, code: 'order_completed', error: 'Order is already completed', order: compFmt }, 409);
           }
           if (!live.pos_synced) {
             return firestoreFetch(docPath + '?updateMask.fieldPaths=status', {
               method: 'PATCH',
               body: JSON.stringify({ fields: encodeFsValue({ status: 'Cancelled' }).mapValue.fields }),
-            }).then(function () {
-              return applyLocalCancel(live);
+            }).then(function (patchRes) {
+              if (!patchRes.ok) {
+                throw new Error('Could not cancel order #' + cancelNum);
+              }
+              return applyLocalCancel(Object.assign({}, live, { status: 'Cancelled', cancel_requested: false }));
             });
           }
 
           return firestoreFetch(
-            docPath + '?updateMask.fieldPaths=cancel_requested&updateMask.fieldPaths=cancel_requested_at',
+            docPath + '?updateMask.fieldPaths=cancel_requested&updateMask.fieldPaths=cancel_requested_at&updateMask.fieldPaths=status',
             {
               method: 'PATCH',
               body: JSON.stringify({
                 fields: encodeFsValue({
                   cancel_requested: true,
                   cancel_requested_at: new Date().toISOString(),
+                  status: 'Cancelled',
                 }).mapValue.fields,
               }),
             }
-          ).then(function () {
+          ).then(function (patchRes) {
+            if (!patchRes.ok) {
+              return firestoreFetch(docPath, { method: 'GET' }).then(function (recheck) {
+                if (recheck.ok && recheck.json && recheck.json.fields) {
+                  var latest = decodeFsFields(recheck.json.fields);
+                  latest.cloud_doc_id = targetOrd.cloud_doc_id;
+                  if (latest.status === 'Cancelled') return applyLocalCancel(latest);
+                  if (latest.status === 'Completed') {
+                    var latestFmt = formatOrder(latest);
+                    var cur = getOrdersList();
+                    cur[foundInfo.idx] = latestFmt;
+                    saveOrdersList(cur);
+                    return makeJsonResponse({ ok: false, code: 'order_completed', error: 'Order is already completed', order: latestFmt }, 409);
+                  }
+                }
+                throw new Error('Could not cancel order #' + cancelNum);
+              });
+            }
+
             function waitCancelAck(attemptsLeft) {
               if (attemptsLeft <= 0) {
-                var pendingOrd = formatOrder(Object.assign({}, live, { cancel_requested: true }));
-                return makeJsonResponse({
-                  ok: false,
-                  code: 'cancel_queued',
-                  error: 'Cancellation sent to kitchen counter — wait a moment to confirm.',
-                  order: pendingOrd,
-                }, 409);
+                return applyLocalCancel(Object.assign({}, live, { status: 'Cancelled', cancel_requested: true }));
               }
-              return delayMs(950).then(function () {
+              return delayMs(700).then(function () {
                 return firestoreFetch(docPath, { method: 'GET' });
               }).then(function (ackRes) {
                 if (ackRes.ok && ackRes.json && ackRes.json.fields) {
                   var ack = decodeFsFields(ackRes.json.fields);
                   ack.cloud_doc_id = targetOrd.cloud_doc_id;
-                  if (ack.status === 'Cancelled') {
-                    return applyLocalCancel(ack);
-                  }
-                  if (ack.cancel_rejected || Number(ack.tracker_step || 1) >= 2 || ack.status === 'Completed') {
+                  if (ack.cancel_rejected || ack.status === 'Completed') {
                     var rejFmt = formatOrder(ack);
                     var cur = getOrdersList();
                     cur[foundInfo.idx] = rejFmt;
                     saveOrdersList(cur);
-                    return makeJsonResponse({ ok: false, code: 'order_preparing', error: 'Order is preparing', order: rejFmt }, 409);
+                    return makeJsonResponse({ ok: false, code: 'order_completed', error: 'Order is already completed', order: rejFmt }, 409);
+                  }
+                  if (ack.status === 'Cancelled' && !ack.cancel_requested) {
+                    return applyLocalCancel(ack);
                   }
                 }
                 return waitCancelAck(attemptsLeft - 1);
               });
             }
-            return waitCancelAck(3);
+            return waitCancelAck(4);
           });
         })
-        .catch(function () {
-          return applyLocalCancel({});
+        .catch(function (err) {
+          return makeJsonResponse({ ok: false, code: 'cancel_failed', error: (err && err.message) || 'Could not cancel order #' + cancelNum }, 500);
         });
     }
 

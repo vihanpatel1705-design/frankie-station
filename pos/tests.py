@@ -6,7 +6,7 @@ from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 
 from pos.firebase_auth import FirebaseTokenError
-from pos.models import FrankieVariety, Ingredient, Order, RecipeItem, StaffProfile
+from pos.models import FrankieVariety, Ingredient, Order, RecipeItem, StaffProfile, StationMeta, StockLog
 from pos.seed import seed_demo_data
 from pos.views import build_state_payload
 
@@ -126,9 +126,12 @@ class FrankieStationTests(TestCase):
         self.assertIn('text/csv', csv_resp['Content-Type'])
         self.assertIn('#113', csv_resp.content.decode('utf-8'))
 
-    def test_tracker_steps_mark_ready_and_cancel_restores_stock(self):
+    def test_tracker_steps_mark_ready_and_cancel_records_wastage_loss(self):
         cvf = FrankieVariety.objects.get(name='Classic Veg Frankie')
         masala_before = Ingredient.objects.get(name='Signature Frankie Masala').current_stock
+        butter_before = Ingredient.objects.get(name='Salted Butter').current_stock
+        wastage_before = StationMeta.objects.get(pk=1).wastage_loss
+        expected_recipe_cost = sum(ri.quantity * ri.ingredient.cost_per_unit for ri in cvf.recipe_items.select_related('ingredient'))
 
         res = self.client.post(
             '/api/orders/place/',
@@ -141,6 +144,7 @@ class FrankieStationTests(TestCase):
         )
         self.assertEqual(res.status_code, 200)
         self.assertEqual(Ingredient.objects.get(name='Signature Frankie Masala').current_stock, masala_before - 4)
+        self.assertEqual(Ingredient.objects.get(name='Salted Butter').current_stock, butter_before - 2)
 
         step_res = self.client.post(
             '/api/orders/114/tracker/',
@@ -168,7 +172,15 @@ class FrankieStationTests(TestCase):
         cancel_res = self.client.post('/api/orders/114/cancel/', data='{}', content_type='application/json')
         self.assertEqual(cancel_res.status_code, 200)
         self.assertEqual(Order.objects.get(order_number=114).status, 'Cancelled')
-        self.assertEqual(Ingredient.objects.get(name='Signature Frankie Masala').current_stock, masala_before)
+        # Consumed ingredients remain deducted and transfer into Wastage & Variance Loss
+        self.assertEqual(Ingredient.objects.get(name='Signature Frankie Masala').current_stock, masala_before - 4)
+        self.assertEqual(Ingredient.objects.get(name='Salted Butter').current_stock, butter_before - 2)
+        expected_loss = round(wastage_before + expected_recipe_cost * 2, 4)
+        self.assertAlmostEqual(StationMeta.objects.get(pk=1).wastage_loss, expected_loss, places=2)
+        waste_log = StockLog.objects.filter(order_number=114, log_type='Waste').first()
+        self.assertIsNotNone(waste_log)
+        self.assertAlmostEqual(waste_log.cost_impact, expected_recipe_cost * 2, places=2)
+        self.assertEqual(cancel_res.json()['state']['stats']['wastage_loss'], round(expected_loss))
 
     def test_variety_crud_bom_stock_adjust_and_reset(self):
         roti = Ingredient.objects.get(name='Frankie Roti / Wrap')
@@ -673,14 +685,18 @@ class CustomerPosIntegrationTests(TestCase):
 
             masala.refresh_from_db()
             self.assertLess(masala.current_stock, before_stock)
+            stock_after_place = masala.current_stock
+            wastage_before_cancel = StationMeta.objects.get(pk=1).wastage_loss
 
-            # Cancel while still at step 1 -> succeeds & restores stock
+            # Cancel while still at step 1 -> succeeds & records Frankie stock under Wastage & Variance Loss
             can1 = c.post('/customer-api/orders/114/cancel/', data='{}', content_type='application/json', **hdr)
             self.assertEqual(can1.status_code, 200)
             masala.refresh_from_db()
-            self.assertEqual(masala.current_stock, before_stock)
+            self.assertEqual(masala.current_stock, stock_after_place)
+            self.assertGreater(StationMeta.objects.get(pk=1).wastage_loss, wastage_before_cancel)
+            self.assertTrue(StockLog.objects.filter(order_number=114, log_type='Waste').exists())
 
-            # Place another order #115, advance POS tracker to step 2 -> Customer cancel blocked with 409
+            # Place another order #115, advance POS tracker to step 2 -> Customer can STILL cancel; logs Wastage Loss
             place_res2 = c.post(
                 '/customer-api/orders/place/',
                 data=json.dumps({
@@ -697,9 +713,36 @@ class CustomerPosIntegrationTests(TestCase):
                 data=json.dumps({'tracker_step': 2}),
                 content_type='application/json',
             )
+            wastage_before_115 = StationMeta.objects.get(pk=1).wastage_loss
+            stock_before_115_cancel = Ingredient.objects.get(pk=masala.id).current_stock
             can2 = c.post(f'/customer-api/orders/{ord115_num}/cancel/', data='{}', content_type='application/json', **hdr)
-            self.assertEqual(can2.status_code, 409)
-            self.assertEqual(can2.json()['code'], 'order_preparing')
+            self.assertEqual(can2.status_code, 200)
+            self.assertEqual(can2.json()['order']['status'], 'Cancelled')
+            masala.refresh_from_db()
+            self.assertEqual(masala.current_stock, stock_before_115_cancel)
+            self.assertGreater(StationMeta.objects.get(pk=1).wastage_loss, wastage_before_115)
+            self.assertTrue(StockLog.objects.filter(order_number=ord115_num, log_type='Waste').exists())
+
+            # Place order #116 and complete Step 5 -> Completed order cannot be cancelled by customer (409)
+            place_res3 = c.post(
+                '/customer-api/orders/place/',
+                data=json.dumps({
+                    'customer_name': 'Riya Patel',
+                    'order_type': 'Dine-In',
+                    'items': [{'menu_item_id': aloo.id, 'quantity': 1}],
+                }),
+                content_type='application/json',
+                **hdr,
+            )
+            ord116_num = place_res3.json()['order']['order_number']
+            self.client.post(
+                f'/api/orders/{ord116_num}/tracker/',
+                data=json.dumps({'tracker_step': 5}),
+                content_type='application/json',
+            )
+            can3 = c.post(f'/customer-api/orders/{ord116_num}/cancel/', data='{}', content_type='application/json', **hdr)
+            self.assertEqual(can3.status_code, 409)
+            self.assertEqual(can3.json()['code'], 'order_completed')
 
     def test_cloud_sync_imports_idempotently_and_processes_cancels(self):
         from django.test import override_settings
@@ -802,11 +845,41 @@ class CustomerPosIntegrationTests(TestCase):
             cloud_sync.sync_with_cloud(force=True)
             self.assertEqual(Order.objects.filter(external_ref='app_cloud_1').count(), 1)
 
-            # Customer requests cancel while step == 1 -> cancelled & stock restored
+            # Advance synced order to step 2, then customer requests cancel -> cancelled & Wastage Loss logged
+            ord_obj = Order.objects.get(order_number=ord_num)
+            ord_obj.tracker_step = 2
+            ord_obj.save(update_fields=['tracker_step'])
+            wastage_before = StationMeta.objects.get(pk=1).wastage_loss
+            store_docs['customer_orders']['app_cloud_1']['tracker_step'] = 2
+            store_docs['customer_orders']['app_cloud_1']['status'] = 'Cancelled'
             store_docs['customer_orders']['app_cloud_1']['cancel_requested'] = True
             cloud_sync.sync_with_cloud(force=True)
             self.assertEqual(Order.objects.get(order_number=ord_num).status, 'Cancelled')
             self.assertEqual(store_docs['customer_orders']['app_cloud_1']['status'], 'Cancelled')
+            self.assertGreater(StationMeta.objects.get(pk=1).wastage_loss, wastage_before)
+            self.assertTrue(StockLog.objects.filter(order_number=ord_num, log_type='Waste').exists())
+
+            # Un-synced order already cancelled by customer app before POS poll -> imports, marks Cancelled & logs Wastage
+            wastage_before_pre = StationMeta.objects.get(pk=1).wastage_loss
+            store_docs['customer_orders']['app_cloud_precancel'] = {
+                'customer_uid': 'uid-2',
+                'customer_name': 'Neha Shah',
+                'customer_phone': '9000022222',
+                'order_type': 'Takeaway / Parcel',
+                'table_or_note': '',
+                'items': [{'menu_item_id': 999, 'frankie_name': 'Classic Veg Frankie', 'quantity': 1}],
+                'status': 'Cancelled',
+                'tracker_step': 1,
+                'pos_synced': False,
+                'cancel_requested': False,
+                'created_at_iso': '2026-12-24T10:05:00+00:00',
+            }
+            cloud_sync.sync_with_cloud(force=True)
+            pre_ord = Order.objects.get(external_ref='app_cloud_precancel')
+            self.assertEqual(pre_ord.status, 'Cancelled')
+            self.assertTrue(store_docs['customer_orders']['app_cloud_precancel']['pos_synced'])
+            self.assertGreater(StationMeta.objects.get(pk=1).wastage_loss, wastage_before_pre)
+            self.assertTrue(StockLog.objects.filter(order_number=pre_ord.order_number, log_type='Waste').exists())
 
     def test_customer_api_orders_lookup_isolates_unfiltered_requests_by_email(self):
         with patch('pos.views.verify_firebase_token') as mock_verify:

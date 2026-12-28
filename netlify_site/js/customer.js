@@ -124,11 +124,11 @@
     },
     locating: false,
     modItemId: null,
+    modCartIdx: null,
     modQty: 1,
     modSpice: 'Medium',
     modPrefs: [],
     lastReceiptOrder: null,
-    cancelBlockedOrders: {},
   };
 
   let trackerPollTimer = null;
@@ -299,12 +299,17 @@
 
   function startLiveCustomerPolling() {
     let ordersPollBusy = false;
+    let lastOrdersPollMs = 0;
     async function pollOrdersIfNeeded() {
       if (document.visibilityState === 'hidden' || !ui.settings.autoRefresh) return;
       const hasActiveOrder = (myOrders || []).some((o) => o.status === 'Preparing' || o.cancel_requested);
-      if ((activeTab === 'orders' || activeTab === 'account' || hasActiveOrder) && !ordersPollBusy) {
+      const isOrdersTab = activeTab === 'orders' || activeTab === 'account';
+      if (!hasActiveOrder && !isOrdersTab) return;
+      if (!hasActiveOrder && Date.now() - lastOrdersPollMs < 15000) return;
+      if (!ordersPollBusy) {
         ordersPollBusy = true;
         try {
+          lastOrdersPollMs = Date.now();
           await refreshOrdersLookup();
         } finally {
           ordersPollBusy = false;
@@ -312,14 +317,14 @@
       }
     }
 
-    setInterval(pollOrdersIfNeeded, 120000);
+    setInterval(pollOrdersIfNeeded, 4000);
 
     setInterval(() => {
       if (document.visibilityState === 'hidden' || !ui.settings.autoRefresh) return;
       if (activeTab === 'menu') {
         refreshMenuLive();
       }
-    }, 120000);
+    }, 15000);
 
     function syncOnReturn() {
       if (document.visibilityState === 'hidden' || !ui.settings.autoRefresh) return;
@@ -333,14 +338,21 @@
     window.addEventListener('focus', syncOnReturn);
   }
 
+  let trackerPollBusy = false;
   function startTrackerPolling() {
     stopTrackerPolling();
     if (!ui.settings.autoRefresh) return;
-    trackerPollTimer = setInterval(() => {
+    trackerPollTimer = setInterval(async () => {
+      if (document.visibilityState === 'hidden' || trackerPollBusy) return;
       if (activeTab === 'track' && trackedOrder && trackedOrder.status === 'Preparing') {
-        fetchTrackOrder(trackedOrder.order_number, { silent: true });
+        trackerPollBusy = true;
+        try {
+          await fetchTrackOrder(trackedOrder.order_number, { silent: true });
+        } finally {
+          trackerPollBusy = false;
+        }
       }
-    }, 120000);
+    }, 3000);
   }
 
   function stopTrackerPolling() {
@@ -871,7 +883,6 @@
               <div class="search-res-meta">${escapeHtml(item.category)} • ⏱ ${item.prep_minutes || 10} min • ₹${item.selling_price}</div>
             </div>
             <div class="search-res-actions">
-              <button type="button" class="btn-customize js-open-customize" data-id="${item.id}" ${item.available_qty <= 0 ? 'disabled' : ''}>Customize</button>
               ${btnHtml}
             </div>
           </div>
@@ -1088,7 +1099,6 @@
               <div class="food-footer">
                 <span class="food-price">₹${item.selling_price}</span>
                 <div class="food-actions">
-                  <button type="button" class="btn-customize js-open-customize" data-id="${item.id}" ${item.available_qty <= 0 ? 'disabled' : ''}>Customize</button>
                   ${actionHtml}
                 </div>
               </div>
@@ -1139,13 +1149,27 @@
         const item = menuState.items.find((m) => m.id === entry.menu_item_id);
         const lineTotal = item.selling_price * entry.quantity;
         subtotal += lineTotal;
-        const metaBits = [entry.spice_level];
-        if (entry.custom_note) metaBits.push(entry.custom_note);
+        const spice = (entry.spice_level || 'Medium').trim() || 'Medium';
+        const note = (entry.custom_note || '').trim();
+        const isCustomized = Boolean(note) || spice !== 'Medium';
+        const metaBits = [`₹${item.selling_price}`, spice];
+        if (note) metaBits.push(note);
         return `
           <div class="cart-row">
-            <div>
+            <div class="cart-row-left">
               <div class="cart-row-name">${escapeHtml(item.name)}</div>
-              <div class="cart-row-meta">₹${item.selling_price} • ${escapeHtml(metaBits.join(' • '))}</div>
+              <div class="cart-row-meta ${isCustomized ? 'is-custom' : ''}">${escapeHtml(metaBits.join(' • '))}</div>
+              <button
+                type="button"
+                class="btn-tray-customize js-tray-customize ${isCustomized ? 'is-customized' : ''}"
+                data-idx="${idx}"
+              >
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 20h9"/>
+                  <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+                </svg>
+                <span>Customize Your Frankie</span>
+              </button>
             </div>
             <div class="cart-row-right">
               <button type="button" class="stepper-btn js-cart-dec" data-idx="${idx}">−</button>
@@ -1252,6 +1276,70 @@
       })
       .join('');
 
+    const canCancelTracked = trackedOrder.status === 'Preparing';
+    const progressSectionHtml = isCancelled
+      ? `
+        <div class="cancelled-tracker-card">
+          <div class="cancelled-tracker-steps">
+            <div class="ct-node is-placed">
+              <span class="step-circle">${stepCheckSvg()}</span>
+              <span class="step-label">Order Placed</span>
+              <span class="step-sub">Token #${trackedOrder.order_number} confirmed</span>
+            </div>
+            <div class="ct-line" aria-hidden="true"></div>
+            <div class="ct-node is-cancelled">
+              <span class="step-circle">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+                </svg>
+              </span>
+              <span class="step-label">Order Cancelled</span>
+              <span class="step-sub">Cancelled on App &amp; POS</span>
+            </div>
+          </div>
+
+          <div class="cancelled-tracker-banner">
+            <strong>Order #${trackedOrder.order_number} has been cancelled.</strong>
+            <span>This order has been cancelled in the Customer App and Kitchen POS. Craving another fresh Frankie? Reorder in one tap below.</span>
+          </div>
+
+          <div class="cancelled-tracker-actions">
+            <button type="button" class="btn-primary js-reorder-tracked" data-order="${trackedOrder.order_number}">↻ Reorder These Frankies</button>
+            <button type="button" class="btn-outline js-cancelled-to-menu">Browse Menu</button>
+          </div>
+        </div>
+      `
+      : `
+        <div class="stepper-wrap">
+          <div class="stepper-track-segments">${segsHtml}</div>
+          ${(
+            (trackedOrder.steps && trackedOrder.steps.length
+              ? trackedOrder.steps
+              : [
+                  { step: 1, label: 'Order Received', subtitle: 'Confirmed at counter' },
+                  { step: 2, label: 'Order Preparing', subtitle: 'Rolling & grilling fresh' },
+                  { step: 3, label: 'Order Ready', subtitle: 'Ready at pickup counter' },
+                  { step: 4, label: 'Packed & Quality Check', subtitle: 'Wrapped hot with chutneys' },
+                  { step: 5, label: 'Completed / Served', subtitle: 'Handed to customer' },
+                ])
+          )
+            .map((st) => {
+              const isDone = isCompleted || st.state === 'done' || st.step < curStep;
+              const isCurr = !isDone && (st.state === 'current' || st.step === curStep);
+              const cls = isDone ? 'done' : isCurr ? 'current' : '';
+              const iconHtml = isDone ? stepCheckSvg() : stepSvg(st.step);
+              return `
+                <div class="step-node ${cls}">
+                  <span class="step-circle">${iconHtml}</span>
+                  <span class="step-label">${escapeHtml(st.label)}</span>
+                  <span class="step-sub">${escapeHtml(st.subtitle)}</span>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+
     container.innerHTML = `
       <div class="tracker-card">
         <div class="tracker-head">
@@ -1261,11 +1349,16 @@
               <span class="status-pill ${stCls}">${escapeHtml(trackedOrder.status)}</span>
               <span style="font-size:12.5px;color:#7c6858;">${escapeHtml(trackedOrder.time_label)} • ${escapeHtml(trackedOrder.order_type)}</span>
             </div>
-            <h3 class="section-heading">Order Status: Step ${curStep} of 5</h3>
+            <h3 class="section-heading">${isCancelled ? 'Order Cancelled' : `Order Status: Step ${curStep} of 5`}</h3>
           </div>
-          <div style="display:flex;gap:8px;align-items:center;">
+          <div class="tracker-head-actions">
             <button type="button" class="btn-outline" id="btn-refresh-track">↻ Refresh</button>
             <button type="button" class="btn-primary" id="btn-track-receipt">View Receipt (₹${trackedOrder.total})</button>
+            ${
+              canCancelTracked
+                ? `<button type="button" class="btn-cancel-order js-cancel-track-order" data-order="${trackedOrder.order_number}">Cancel Order</button>`
+                : ''
+            }
           </div>
         </div>
 
@@ -1288,34 +1381,7 @@
           </div>
         </div>
 
-        <div class="stepper-wrap">
-          <div class="stepper-track-segments">${segsHtml}</div>
-          ${(
-            (trackedOrder.steps && trackedOrder.steps.length
-              ? trackedOrder.steps
-              : [
-                  { step: 1, label: 'Order Received', subtitle: 'Confirmed at counter' },
-                  { step: 2, label: 'Order Preparing', subtitle: 'Rolling & grilling fresh' },
-                  { step: 3, label: 'Order Ready', subtitle: 'Ready at pickup counter' },
-                  { step: 4, label: 'Packed & Quality Check', subtitle: 'Wrapped hot with chutneys' },
-                  { step: 5, label: 'Completed / Served', subtitle: 'Handed to customer' },
-                ])
-          )
-            .map((st) => {
-              const isDone = !isCancelled && (isCompleted || st.state === 'done' || st.step < curStep);
-              const isCurr = !isCancelled && !isDone && (st.state === 'current' || st.step === curStep);
-              const cls = isDone ? 'done' : isCurr ? 'current' : '';
-              const iconHtml = isDone ? stepCheckSvg() : stepSvg(st.step);
-              return `
-                <div class="step-node ${cls}">
-                  <span class="step-circle">${iconHtml}</span>
-                  <span class="step-label">${escapeHtml(st.label)}</span>
-                  <span class="step-sub">${escapeHtml(st.subtitle)}</span>
-                </div>
-              `;
-            })
-            .join('')}
-        </div>
+        ${progressSectionHtml}
       </div>
     `;
   }
@@ -1343,14 +1409,7 @@
             : o.status === 'Completed'
             ? 'status-completed'
             : 'status-cancelled';
-        const canShowCancel = o.status !== 'Cancelled' && o.status !== 'Completed';
-        const blockedMsg = o.status === 'Preparing' ? (ui.cancelBlockedOrders[o.order_number] || '') : '';
-        const blockedHtml = blockedMsg
-          ? `<button type="button" class="order-cancel-blocked-msg js-preparing-track-msg" data-order="${o.order_number}">
-              <span>⏳ ${escapeHtml(blockedMsg)} — Tap here to open Track page</span>
-              <span class="ocb-arrow">Track →</span>
-            </button>`
-          : '';
+        const canShowCancel = o.status === 'Preparing';
         return `
           <div class="order-history-card">
             <div class="order-card-top">
@@ -1363,9 +1422,8 @@
             <div>
               <div style="font-weight:700;">${escapeHtml(o.customer_name)} • <span style="font-weight:500;color:#7c6858;">${escapeHtml(o.order_type)}</span></div>
               <div style="font-size:12.5px;color:#4b392c;margin-top:4px;">${escapeHtml(o.items_summary)}</div>
-              <div style="font-size:11.5px;color:#a69282;margin-top:4px;">${escapeHtml(o.order_date)} • ${escapeHtml(o.time_label)} • Step ${o.tracker_step}/5</div>
+              <div style="font-size:11.5px;color:#a69282;margin-top:4px;">${escapeHtml(o.order_date)} • ${escapeHtml(o.time_label)} • ${o.status === 'Cancelled' ? 'Order Cancelled' : `Step ${o.tracker_step}/5`}</div>
             </div>
-            ${blockedHtml}
             <div class="order-card-actions">
               <button type="button" class="btn-primary js-track-order-card" data-order="${o.order_number}">Track Live</button>
               <button type="button" class="btn-outline js-receipt-order-card" data-order="${o.order_number}">Receipt</button>
@@ -1444,14 +1502,36 @@
     openModal('modal-receipt');
   }
 
-  function openCustomizeModal(itemId) {
-    const item = menuState.items.find((m) => m.id === itemId);
+  function openCustomizeModal(itemId, cartIdx = null) {
+    const entry = cartIdx !== null && cartIdx !== undefined ? ui.cart[cartIdx] : null;
+    const targetId = entry ? entry.menu_item_id : itemId;
+    const item = menuState.items.find((m) => m.id === targetId);
     if (!item) return;
 
+    const knownPrefs = Array.from(document.querySelectorAll('#mod-pref-chips .pref-chip')).map((c) => c.dataset.pref);
+    const parsedPrefs = [];
+    const leftoverNotes = [];
+    if (entry && entry.custom_note) {
+      String(entry.custom_note)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .forEach((tok) => {
+          if (knownPrefs.includes(tok)) {
+            if (!parsedPrefs.includes(tok)) parsedPrefs.push(tok);
+          } else {
+            leftoverNotes.push(tok);
+          }
+        });
+    }
+
     ui.modItemId = item.id;
-    ui.modQty = 1;
-    ui.modSpice = ui.profile.defaultSpice || (item.spice_tag === 'Spicy' ? 'Extra Spicy' : item.spice_tag || 'Medium');
-    ui.modPrefs = [];
+    ui.modCartIdx = entry ? cartIdx : null;
+    ui.modQty = entry ? Math.max(1, Number(entry.quantity || 1)) : 1;
+    ui.modSpice = entry
+      ? (entry.spice_level || 'Medium')
+      : (ui.profile.defaultSpice || (item.spice_tag === 'Spicy' ? 'Extra Spicy' : item.spice_tag || 'Medium'));
+    ui.modPrefs = parsedPrefs;
 
     document.getElementById('cust-modal-title').textContent = `Customize ${item.name}`;
     document.getElementById('mod-item-img').src = item.image_url;
@@ -1459,14 +1539,17 @@
     document.getElementById('mod-item-name').textContent = item.name;
     document.getElementById('mod-item-price').textContent = `₹${item.selling_price}`;
     document.getElementById('mod-item-desc').textContent = item.ingredients_text || item.description;
-    document.getElementById('mod-custom-note').value = '';
-    document.getElementById('mod-qty-val').textContent = '1';
-    document.getElementById('mod-add-btn').textContent = `Add to Cart — ₹${item.selling_price}`;
+    document.getElementById('mod-custom-note').value = leftoverNotes.join(', ');
+    document.getElementById('mod-qty-val').textContent = String(ui.modQty);
+    const actionPrefix = entry ? 'Save Customization' : 'Add to Cart';
+    document.getElementById('mod-add-btn').textContent = `${actionPrefix} — ₹${item.selling_price * ui.modQty}`;
 
     document.querySelectorAll('#mod-spice-pills .spice-pill').forEach((p) => {
       p.classList.toggle('active', p.dataset.spice === ui.modSpice);
     });
-    document.querySelectorAll('#mod-pref-chips .pref-chip').forEach((c) => c.classList.remove('active'));
+    document.querySelectorAll('#mod-pref-chips .pref-chip').forEach((c) => {
+      c.classList.toggle('active', parsedPrefs.includes(c.dataset.pref));
+    });
     openModal('modal-customize');
   }
 
@@ -1948,7 +2031,7 @@
     document.getElementById('row-set-autorefresh').addEventListener('click', () => {
       const next = !ui.settings.autoRefresh;
       persistSettings({ autoRefresh: next });
-      showToast(next ? 'Auto-refresh live tracker enabled (2 min)' : 'Auto-refresh live tracker paused');
+      showToast(next ? 'Auto-refresh live tracker enabled (3s)' : 'Auto-refresh live tracker paused');
     });
     document.getElementById('row-set-vibration').addEventListener('click', () => {
       const next = !ui.settings.alerts;
@@ -2242,25 +2325,55 @@
       ui.modQty = Math.max(1, ui.modQty - 1);
       const item = menuState.items.find((m) => m.id === ui.modItemId);
       document.getElementById('mod-qty-val').textContent = ui.modQty;
-      if (item) document.getElementById('mod-add-btn').textContent = `Add to Cart — ₹${item.selling_price * ui.modQty}`;
+      const prefix = ui.modCartIdx !== null ? 'Save Customization' : 'Add to Cart';
+      if (item) document.getElementById('mod-add-btn').textContent = `${prefix} — ₹${item.selling_price * ui.modQty}`;
     });
     document.getElementById('mod-qty-inc').addEventListener('click', () => {
       const item = menuState.items.find((m) => m.id === ui.modItemId);
-      if (item && getItemQtyInCart(item.id) + ui.modQty + 1 > item.available_qty) {
+      const existingRowQty = ui.modCartIdx !== null && ui.cart[ui.modCartIdx] ? Number(ui.cart[ui.modCartIdx].quantity || 0) : 0;
+      const otherCartQty = item ? Math.max(0, getItemQtyInCart(item.id) - existingRowQty) : 0;
+      if (item && otherCartQty + ui.modQty + 1 > item.available_qty) {
         showToast(`Only ${item.available_qty} available right now`, true);
         return;
       }
       ui.modQty += 1;
       document.getElementById('mod-qty-val').textContent = ui.modQty;
-      if (item) document.getElementById('mod-add-btn').textContent = `Add to Cart — ₹${item.selling_price * ui.modQty}`;
+      const prefix = ui.modCartIdx !== null ? 'Save Customization' : 'Add to Cart';
+      if (item) document.getElementById('mod-add-btn').textContent = `${prefix} — ₹${item.selling_price * ui.modQty}`;
     });
     document.getElementById('form-customize').addEventListener('submit', (e) => {
       e.preventDefault();
       const customText = document.getElementById('mod-custom-note').value.trim();
       const combinedNote = [...ui.modPrefs, customText].filter(Boolean).join(', ');
-      addItemToCart(ui.modItemId, ui.modQty, ui.modSpice, combinedNote);
-      closeModal('modal-customize');
-      showToast('Added customized Frankie to tray');
+      if (ui.modCartIdx !== null && ui.cart[ui.modCartIdx]) {
+        const entry = ui.cart[ui.modCartIdx];
+        entry.quantity = ui.modQty;
+        entry.spice_level = ui.modSpice;
+        entry.custom_note = combinedNote;
+        const dupIdx = ui.cart.findIndex(
+          (c, i) =>
+            i !== ui.modCartIdx &&
+            c.menu_item_id === entry.menu_item_id &&
+            c.spice_level === entry.spice_level &&
+            c.custom_note === entry.custom_note
+        );
+        if (dupIdx !== -1) {
+          ui.cart[dupIdx].quantity += entry.quantity;
+          ui.cart.splice(ui.modCartIdx, 1);
+        }
+        saveJsonStorage(STORAGE_CART_KEY, ui.cart);
+        renderSpotlight();
+        renderMenuGrid();
+        renderSearchLivePanel();
+        renderCart();
+        closeModal('modal-customize');
+        ui.modCartIdx = null;
+        showToast('Saved Frankie customization in tray');
+      } else {
+        addItemToCart(ui.modItemId, ui.modQty, ui.modSpice, combinedNote);
+        closeModal('modal-customize');
+        showToast('Added customized Frankie to tray');
+      }
     });
 
     // Receipt Modal Buttons
@@ -2357,6 +2470,13 @@
         decrementLastByItemId(Number(decCard.dataset.id));
         return;
       }
+      const trayCustBtn = target.closest('.js-tray-customize');
+      if (trayCustBtn) {
+        const idx = Number(trayCustBtn.dataset.idx);
+        const entry = ui.cart[idx];
+        if (entry) openCustomizeModal(entry.menu_item_id, idx);
+        return;
+      }
       const custBtn = target.closest('.js-open-customize');
       if (custBtn) {
         openCustomizeModal(Number(custBtn.dataset.id));
@@ -2411,23 +2531,31 @@
         }
         return;
       }
-      const prepTrackMsg = target.closest('.js-preparing-track-msg');
-      if (prepTrackMsg) {
-        const ordNum = Number(prepTrackMsg.dataset.order);
-        switchTab('track');
-        fetchTrackOrder(ordNum);
+      const reordTracked = target.closest('.js-reorder-tracked');
+      if (reordTracked) {
+        const ord =
+          (trackedOrder && trackedOrder.order_number === Number(reordTracked.dataset.order) ? trackedOrder : null) ||
+          myOrders.find((o) => o.order_number === Number(reordTracked.dataset.order));
+        if (ord && ord.items) {
+          ord.items.forEach((it) => {
+            if (it.menu_item_id) {
+              addItemToCart(it.menu_item_id, it.quantity, it.spice_level || 'Medium', it.custom_note || '');
+            }
+          });
+          switchTab('menu');
+          showToast(`Added items from Order #${ord.order_number} to tray!`);
+        }
         return;
       }
-      const cancelBtn = target.closest('.js-cancel-order-card');
+      if (target.closest('.js-cancelled-to-menu')) {
+        switchTab('menu');
+        return;
+      }
+      const cancelBtn = target.closest('.js-cancel-order-card, .js-cancel-track-order');
       if (cancelBtn) {
         handleCancelOrderClick(cancelBtn);
       }
     });
-  }
-
-  function goToTrackOrder(orderNum) {
-    switchTab('track');
-    fetchTrackOrder(orderNum);
   }
 
   async function handleCancelOrderClick(cancelBtn) {
@@ -2458,22 +2586,10 @@
       }
 
       if (!res.ok || !data.ok) {
-        if (res.status === 409 || data.code === 'order_preparing') {
-          const prepText = data.error || 'Order is preparing';
-          ui.cancelBlockedOrders[orderNum] = prepText;
-          renderOrdersView();
-          renderTrackView();
-          showToast(`${prepText} — Tap here to track Order #${orderNum} →`, false, {
-            variant: 'warning',
-            duration: 6500,
-            onClick: () => goToTrackOrder(orderNum),
-          });
-          return;
-        }
+        renderAll();
         throw new Error(data.error || `Could not cancel Order #${orderNum}`);
       }
 
-      delete ui.cancelBlockedOrders[orderNum];
       if (data.menu) {
         menuState = data.menu;
       }

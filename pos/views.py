@@ -1307,7 +1307,7 @@ def customer_api_cancel_order(request, order_number):
     try:
         order = cancel_pos_order_atomic(
             order_number=order_number,
-            require_step_one=True,
+            allow_completed=False,
             log_title=f'Order #{order_number} Cancelled (Customer App)',
         )
     except OrderActionError as exc:

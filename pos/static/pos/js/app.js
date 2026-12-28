@@ -1133,44 +1133,67 @@
       <div class="card tracker-progress-card">
         <div class="tracker-progress-head">
           <div>
-            <h2 class="panel-title">Order Fulfillment Progress</h2>
-            <p class="panel-subtitle">Live 5-step tracker synced with Kitchen Queue &amp; Order History</p>
+            <h2 class="panel-title">${isCancelled ? 'Order Cancelled' : 'Order Fulfillment Progress'}</h2>
+            <p class="panel-subtitle">${isCancelled ? 'Order cancelled — consumed Frankie stock recorded under Wastage &amp; Variance Loss' : 'Live 5-step tracker synced with Kitchen Queue &amp; Order History'}</p>
           </div>
-          <span class="tracker-step-badge">Step ${curStep} of 5</span>
+          <span class="tracker-step-badge ${isCancelled ? 'is-cancelled' : ''}">${isCancelled ? 'Cancelled' : `Step ${curStep} of 5`}</span>
         </div>
 
-        <div class="stepper-wrap">
-          <div class="stepper-track-segments">${segsHtml}</div>
-          ${steps
-            .map((st) => {
-              const isDone = !isCancelled && (isCompleted || st.step < curStep);
-              const cls = isCancelled
-                ? ''
-                : isDone
-                ? 'done'
-                : st.step === curStep
-                ? 'current'
-                : '';
-              const iconHtml = isDone ? stepCheckSvg() : stepSvg(st.step);
-              return `
-                <button type="button" class="step-node ${cls} js-tracker-set-step" data-order="${order.order_number}" data-step="${st.step}" ${isCancelled ? 'disabled' : ''}>
-                  <span class="step-circle">${iconHtml}</span>
-                  <span class="step-label">${escapeHtml(st.label)}</span>
-                  <span class="step-sub">${escapeHtml(st.subtitle)}</span>
-                </button>
-              `;
-            })
-            .join('')}
-        </div>
+        ${isCancelled ? `
+          <div class="tracker-cancelled-card">
+            <div class="tracker-cancelled-steps">
+              <div class="tracker-cancelled-node is-placed">
+                <span class="step-circle">${stepCheckSvg()}</span>
+                <span class="step-label">Order Placed</span>
+                <span class="step-sub">Token #${order.order_number} received</span>
+              </div>
+              <div class="tracker-cancelled-line"></div>
+              <div class="tracker-cancelled-node is-cancelled">
+                <span class="step-circle">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+                  </svg>
+                </span>
+                <span class="step-label">Order Cancelled</span>
+                <span class="step-sub">Logged under Wastage Loss</span>
+              </div>
+            </div>
+            <div class="tracker-cancelled-banner">
+              Order #${order.order_number} was cancelled. Consumed Frankie ingredients remain deducted from stock and are logged under <strong>Wastage &amp; Variance Loss</strong>.
+            </div>
+          </div>
+        ` : `
+          <div class="stepper-wrap">
+            <div class="stepper-track-segments">${segsHtml}</div>
+            ${steps
+              .map((st) => {
+                const isDone = isCompleted || st.step < curStep;
+                const cls = isDone
+                  ? 'done'
+                  : st.step === curStep
+                  ? 'current'
+                  : '';
+                const iconHtml = isDone ? stepCheckSvg() : stepSvg(st.step);
+                return `
+                  <button type="button" class="step-node ${cls} js-tracker-set-step" data-order="${order.order_number}" data-step="${st.step}">
+                    <span class="step-circle">${iconHtml}</span>
+                    <span class="step-label">${escapeHtml(st.label)}</span>
+                    <span class="step-sub">${escapeHtml(st.subtitle)}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
 
-        <div class="tracker-footer-actions">
-          <button type="button" class="btn-outline js-tracker-set-step" data-order="${order.order_number}" data-step="${curStep - 1}" ${isCancelled || curStep <= 1 ? 'disabled' : ''}>
-            ← Previous Step
-          </button>
-          <button type="button" class="btn-primary js-tracker-set-step" data-order="${order.order_number}" data-step="${curStep + 1}" ${isCancelled || curStep >= 5 ? 'disabled' : ''}>
-            ${nextBtnText}
-          </button>
-        </div>
+          <div class="tracker-footer-actions">
+            <button type="button" class="btn-outline js-tracker-set-step" data-order="${order.order_number}" data-step="${curStep - 1}" ${curStep <= 1 ? 'disabled' : ''}>
+              ← Previous Step
+            </button>
+            <button type="button" class="btn-primary js-tracker-set-step" data-order="${order.order_number}" data-step="${curStep + 1}" ${curStep >= 5 ? 'disabled' : ''}>
+              ${nextBtnText}
+            </button>
+          </div>
+        `}
       </div>
     `;
   }
@@ -2043,14 +2066,14 @@
       if (cancelBtn) {
         const ordNum = Number(cancelBtn.dataset.order);
         askConfirm(
-          `Cancel & Refund Order #${ordNum}?`,
-          'Cancelling this order will mark it Cancelled and automatically restore all deducted raw ingredients back to your live stock.',
+          `Cancel & Log Wastage for Order #${ordNum}?`,
+          'Cancelling this order will mark it Cancelled and move its deducted Frankie stock into Wastage & Variance Loss.',
           async () => {
             try {
               const data = await apiPost(`/api/orders/${ordNum}/cancel/`, {});
               state = data.state;
               renderAll();
-              showToast(`Order #${ordNum} cancelled & stock restored!`);
+              showToast(`Order #${ordNum} cancelled & added to Wastage & Variance Loss!`);
             } catch (err) {
               showToast(err.message, true);
             }
@@ -2109,7 +2132,7 @@
       } finally {
         pollInFlight = false;
       }
-    }, 4000);
+    }, 2500);
   }
 
   bindEvents();

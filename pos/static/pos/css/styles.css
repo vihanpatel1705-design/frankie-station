@@ -2493,6 +2493,73 @@ body.role-cashier [data-admin-only="1"] {
   cursor: not-allowed;
 }
 
+.tracker-step-badge.is-cancelled {
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fecaca;
+}
+
+.tracker-cancelled-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.tracker-cancelled-steps {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 16px;
+  padding: 12px 16px;
+}
+
+.tracker-cancelled-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  min-width: 150px;
+}
+
+.tracker-cancelled-node.is-placed .step-circle {
+  background: #10b981;
+  border-color: #10b981;
+  color: #ffffff;
+}
+
+.tracker-cancelled-node.is-placed .step-label {
+  color: var(--text-main);
+}
+
+.tracker-cancelled-node.is-cancelled .step-circle {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+  box-shadow: 0 0 0 5px rgba(220, 38, 38, 0.16);
+}
+
+.tracker-cancelled-node.is-cancelled .step-label {
+  color: #dc2626;
+}
+
+.tracker-cancelled-line {
+  flex: 0 1 160px;
+  height: 3px;
+  margin-top: 22px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981 0%, #dc2626 100%);
+}
+
+.tracker-cancelled-banner {
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 /* ==================== MODALS ==================== */
 .modal-backdrop {
   position: fixed;
