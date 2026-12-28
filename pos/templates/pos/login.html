@@ -4,11 +4,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" id="meta-theme-color" content="#F8F7F4" />
+  <meta name="color-scheme" content="light dark" />
   <title>Sign In — Frankie Station POS &amp; Stock Manager</title>
+  <script>(function(){try{var t=localStorage.getItem('fs_pos_theme_v1')||'light';var r=(t==='system')?((window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'):t;if(r!=='dark'&&r!=='light'&&r!=='beige')r='light';document.documentElement.setAttribute('data-theme',r==='light'?'':r);document.documentElement.style.colorScheme=(r==='dark')?'dark':'light';var c=(r==='dark')?'#120F0D':(r==='beige'?'#F7F1E7':'#F8F7F4');var m=document.getElementById('meta-theme-color');if(m)m.setAttribute('content',c);}catch(_e){}})();</script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}" />
+  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20261228n" />
 </head>
 <body class="auth-body" data-auth-page="login">
   <main class="auth-shell">

@@ -386,6 +386,10 @@ class FirebaseAuthAndRoleTests(TestCase):
         self.assertContains(home_res, 'role-cashier')
         self.assertContains(home_res, 'Counter Cashier')
         self.assertContains(home_res, 'Cashier')
+        self.assertContains(home_res, 'btn-pos-settings')
+        self.assertContains(home_res, 'modal-pos-settings')
+        self.assertContains(home_res, 'data-theme-opt="dark"')
+        self.assertContains(home_res, 'data-theme-opt="beige"')
         self.assertEqual(cashier_client.get('/orders/113/track/').status_code, 200)
 
         # Cashier can read state, place, track, and mark orders ready

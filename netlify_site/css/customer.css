@@ -4841,6 +4841,52 @@ html[data-theme='dark'] .receipt-custom-title {
   border-color: var(--orange-border);
 }
 
+html[data-theme='dark'] .btn-google-auth {
+  background: #261e19;
+  border-color: #3d3027;
+  color: #f6ede4;
+}
+
+html[data-theme='dark'] .btn-google-auth:hover:not(:disabled) {
+  background: #302620;
+  border-color: var(--orange-border);
+}
+
+html[data-theme='dark'] .auth-customer-pill {
+  color: #fdba74;
+}
+
+html[data-theme='dark'] .auth-alert.alert-error {
+  border-color: #7f1d32;
+  color: #fecdd3;
+}
+
+html[data-theme='dark'] .auth-alert.alert-warning {
+  background: #36250f;
+  border-color: #854d0e;
+  color: #fde68a;
+}
+
+html[data-theme='dark'] .auth-alert.alert-success {
+  color: #a7f3d0;
+}
+
+html[data-theme='dark'] .auth-alert.alert-info {
+  background: #172554;
+  border-color: #1e40af;
+  color: #bfdbfe;
+}
+
+html[data-theme='dark'] .auth-inline-action {
+  background: rgba(29, 23, 20, 0.72);
+}
+
+html[data-theme='dark'] .auth-input {
+  background: #221b17;
+  border-color: #3a2e25;
+  color: #f6ede4;
+}
+
 .google-g-svg {
   width: 18px;
   height: 18px;

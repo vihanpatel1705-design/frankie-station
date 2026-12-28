@@ -4,11 +4,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" id="meta-theme-color" content="#F8F7F4" />
+  <meta name="color-scheme" content="light dark" />
   <title>Frankie Station POS &amp; Stock Manager</title>
+  <script>(function(){try{var t=localStorage.getItem('fs_pos_theme_v1')||'light';var r=(t==='system')?((window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'):t;if(r!=='dark'&&r!=='light'&&r!=='beige')r='light';document.documentElement.setAttribute('data-theme',r==='light'?'':r);document.documentElement.style.colorScheme=(r==='dark')?'dark':'light';var c=(r==='dark')?'#120F0D':(r==='beige'?'#F7F1E7':'#F8F7F4');var m=document.getElementById('meta-theme-color');if(m)m.setAttribute('content',c);}catch(_e){}})();</script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20261228m" />
+  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20261228n" />
 </head>
 <body class="{% if not is_admin %}role-cashier{% endif %}">
   <div class="app-shell">
@@ -136,23 +139,14 @@
               </span>
             </div>
           </div>
-          <button type="button" class="btn-logout" id="btn-logout">
-            <svg class="btn-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
-              <polyline points="16 17 21 12 16 7"/>
-              <line x1="21" y1="12" x2="9" y2="12"/>
+          <button type="button" class="btn-pos-settings" id="btn-pos-settings">
+            <svg class="btn-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
             </svg>
-            <span>Logout</span>
+            <span>Settings</span>
           </button>
         </div>
-
-        <button type="button" class="btn-reset-demo" id="btn-reset-demo" data-admin-only="1">
-          <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
-            <path d="M3 3v5h5"/>
-          </svg>
-          <span>Reset Demo Data</span>
-        </button>
       </div>
     </aside>
 
@@ -1050,6 +1044,69 @@
     </div>
   </div>
 
+  <!-- MODAL: POS Settings (Theme, Reset Data & Logout) -->
+  <div class="modal-backdrop hidden" id="modal-pos-settings">
+    <div class="modal-box modal-sm pos-settings-modal">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">Settings</h3>
+          <p class="pos-settings-sub">Appearance theme, demo data &amp; account</p>
+        </div>
+        <button type="button" class="modal-close" data-close="modal-pos-settings">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="pos-settings-sec-head">
+          <span class="pos-settings-sec-label">Theme / Appearance</span>
+          <span class="pos-settings-subpill" id="pos-theme-val">Light</span>
+        </div>
+
+        <div class="pos-theme-list" id="pos-theme-list">
+          <button type="button" class="pos-theme-row" data-theme-opt="beige">
+            <span>Warm Beige (Signature)</span>
+            <span class="radio-ring"><span></span></span>
+          </button>
+          <button type="button" class="pos-theme-row active" data-theme-opt="light">
+            <span>Light theme</span>
+            <span class="radio-ring"><span></span></span>
+          </button>
+          <button type="button" class="pos-theme-row" data-theme-opt="dark">
+            <span>Dark theme</span>
+            <span class="radio-ring"><span></span></span>
+          </button>
+          <button type="button" class="pos-theme-row" data-theme-opt="system">
+            <span>Device default</span>
+            <span class="radio-ring"><span></span></span>
+          </button>
+        </div>
+
+        <div class="pos-settings-divider"></div>
+
+        <div class="pos-settings-actions">
+          <button type="button" class="btn-reset-demo pos-btn-reset-popup" id="btn-reset-demo" data-admin-only="1">
+            <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+              <path d="M3 3v5h5"/>
+            </svg>
+            <span>Reset Demo Data</span>
+          </button>
+
+          <button type="button" class="btn-logout" id="btn-logout">
+            <svg class="btn-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+              <polyline points="16 17 21 12 16 7"/>
+              <line x1="21" y1="12" x2="9" y2="12"/>
+            </svg>
+            <span>Logout</span>
+          </button>
+        </div>
+
+        <div class="modal-footer" style="margin-top:16px;">
+          <button type="button" class="btn-primary" style="width:100%;" data-close="modal-pos-settings">Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: Confirmation Dialog -->
   <div class="modal-backdrop hidden" id="modal-confirm">
     <div class="modal-box modal-sm">
@@ -1075,6 +1132,6 @@
   {{ initial_tracker_order|json_script:"initial-tracker-order" }}
   {{ firebase_web_config|json_script:"firebase-web-config" }}
   <script type="module" src="{% static 'pos/js/firebase_auth.js' %}"></script>
-  <script src="{% static 'pos/js/app.js' %}?v=20261228m"></script>
+  <script src="{% static 'pos/js/app.js' %}?v=20261228n"></script>
 </body>
 </html>

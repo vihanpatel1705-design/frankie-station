@@ -8,6 +8,15 @@
   let reportData = initialReportRaw ? JSON.parse(initialReportRaw.textContent) : null;
   const initialTrackerOrder = initialTrackerRaw ? JSON.parse(initialTrackerRaw.textContent) : null;
 
+  const POS_THEME_KEY = 'fs_pos_theme_v1';
+  function loadPosTheme() {
+    try {
+      return localStorage.getItem(POS_THEME_KEY) || 'light';
+    } catch {
+      return 'light';
+    }
+  }
+
   const ui = {
     activeTab: 'pos',
     previousTab: 'logs',
@@ -32,6 +41,7 @@
     modalSelectedIngIds: [],
     modalClearImg: false,
     confirmCallback: null,
+    theme: loadPosTheme(),
   };
   let reportSearchTimer = null;
 
@@ -151,6 +161,55 @@
 
   function closeModal(id) {
     document.getElementById(id).classList.add('hidden');
+  }
+
+  function resolvePosTheme(themeOpt) {
+    if (themeOpt === 'system') {
+      const darkPref = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      return darkPref ? 'dark' : 'light';
+    }
+    if (themeOpt === 'beige' || themeOpt === 'dark' || themeOpt === 'light') return themeOpt;
+    return 'light';
+  }
+
+  function applyPosTheme(themeOpt, persist = false) {
+    ui.theme = themeOpt || 'light';
+    const resolved = resolvePosTheme(ui.theme);
+    document.documentElement.dataset.theme = resolved === 'light' ? '' : resolved;
+    document.documentElement.style.colorScheme = resolved === 'dark' ? 'dark' : 'light';
+    const metaColor = resolved === 'dark' ? '#120F0D' : resolved === 'beige' ? '#F7F1E7' : '#F8F7F4';
+    document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', metaColor));
+    if (persist) {
+      try {
+        localStorage.setItem(POS_THEME_KEY, ui.theme);
+      } catch {
+        // Ignore storage write error
+      }
+    }
+    const labelMap = {
+      beige: 'Warm Beige',
+      light: 'Light',
+      dark: 'Dark',
+      system: 'Device',
+    };
+    const valEl = document.getElementById('pos-theme-val');
+    if (valEl) valEl.textContent = labelMap[ui.theme] || 'Light';
+    document.querySelectorAll('.pos-theme-row[data-theme-opt]').forEach((row) => {
+      row.classList.toggle('active', row.dataset.themeOpt === ui.theme);
+    });
+  }
+
+  try {
+    if (window.matchMedia) {
+      const mql = window.matchMedia('(prefers-color-scheme: dark)');
+      if (typeof mql.addEventListener === 'function') {
+        mql.addEventListener('change', () => {
+          if (ui.theme === 'system') applyPosTheme('system', false);
+        });
+      }
+    }
+  } catch {
+    // Ignore media query listener errors
   }
 
   function askConfirm(title, message, onOk) {
@@ -1683,8 +1742,29 @@
       if (fn) await fn();
     });
 
+    // POS Settings Popup (Theme, Reset Demo Data & Logout)
+    const settingsBtn = document.getElementById('btn-pos-settings');
+    if (settingsBtn) {
+      settingsBtn.addEventListener('click', () => {
+        applyPosTheme(ui.theme, false);
+        openModal('modal-pos-settings');
+      });
+    }
+    document.querySelectorAll('.pos-theme-row[data-theme-opt]').forEach((row) => {
+      row.addEventListener('click', () => {
+        applyPosTheme(row.dataset.themeOpt, true);
+      });
+    });
+    const settingsModal = document.getElementById('modal-pos-settings');
+    if (settingsModal) {
+      settingsModal.addEventListener('click', (e) => {
+        if (e.target === settingsModal) closeModal('modal-pos-settings');
+      });
+    }
+
     // Reset Demo Data
     document.getElementById('btn-reset-demo').addEventListener('click', () => {
+      closeModal('modal-pos-settings');
       askConfirm(
         'Reset Demo Data?',
         'This will restore all stock levels, Frankie recipes, and sample orders back to the original demo dataset.',
@@ -2135,6 +2215,7 @@
     }, 2500);
   }
 
+  applyPosTheme(ui.theme, false);
   bindEvents();
   if (ui.trackedOrderNumber) {
     switchTab('tracker');
