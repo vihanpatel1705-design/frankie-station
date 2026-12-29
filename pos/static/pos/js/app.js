@@ -17,12 +17,14 @@
     }
   }
 
+  const POS_PAGE_SIZE = 5;
   const ui = {
     activeTab: 'pos',
     previousTab: 'logs',
     trackedOrderNumber: initialTrackerOrder || null,
     posSearch: '',
     posCat: 'All',
+    posPage: 1,
     orderType: 'Takeaway / Parcel',
     tray: [], // [{ variety_id, quantity }]
     varSearch: '',
@@ -372,6 +374,7 @@
     renderSidebarBadge();
     renderPosView();
     renderTray();
+    renderTopSelling();
     renderDashboard();
     if (isAdmin() && !preserveEditableTabs) {
       renderVarieties();
@@ -407,15 +410,22 @@
       const textOk =
         !q ||
         v.name.toLowerCase().includes(q) ||
-        v.ingredients_summary.toLowerCase().includes(q);
+        v.ingredients_summary.toLowerCase().includes(q) ||
+        v.category.toLowerCase().includes(q);
       return catOk && textOk;
     });
+
+    const totalPages = Math.max(1, Math.ceil(list.length / POS_PAGE_SIZE));
+    if (ui.posPage > totalPages) ui.posPage = totalPages;
+    if (ui.posPage < 1) ui.posPage = 1;
+    const startIdx = (ui.posPage - 1) * POS_PAGE_SIZE;
+    const pageItems = list.slice(startIdx, startIdx + POS_PAGE_SIZE);
 
     const tbody = document.getElementById('pos-menu-tbody');
     if (!list.length) {
       tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#94a3b8;padding:28px;">No Frankie varieties match your filter.</td></tr>`;
     } else {
-      tbody.innerHTML = list
+      tbody.innerHTML = pageItems
         .map((v) => {
           const capClass = v.can_make <= 0 ? 'out' : v.can_make <= 5 ? 'low' : '';
           const capLabel = v.can_make <= 0 ? '• Out of Stock' : `• Can make: ${v.can_make}`;
@@ -439,7 +449,9 @@
         .join('');
     }
 
-    // Kitchen Queue
+    renderPosPagination(list.length, totalPages, startIdx, pageItems.length);
+
+    // Kitchen Queue (keep existing)
     const preparing = state.orders.filter((o) => o.status === 'Preparing');
     document.getElementById('kitchen-active-badge').textContent = `${preparing.length} active`;
     const kList = document.getElementById('kitchen-queue-list');
@@ -464,6 +476,127 @@
         )
         .join('');
     }
+  }
+
+  function buildPageTokens(current, total) {
+    if (total <= 7) {
+      return Array.from({ length: total }, (_, idx) => idx + 1);
+    }
+    const tokens = [1];
+    if (current > 3) tokens.push('...');
+    const start = Math.max(2, current - 1);
+    const end = Math.min(total - 1, current + 1);
+    for (let p = start; p <= end; p++) tokens.push(p);
+    if (current < total - 2) tokens.push('...');
+    tokens.push(total);
+    return tokens;
+  }
+
+  function renderPosPagination(totalItems, totalPages) {
+    const bar = document.getElementById('pos-pagination-bar');
+    if (!bar) return;
+    if (!totalItems || totalPages <= 1) {
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+      return;
+    }
+    bar.classList.remove('hidden');
+    const pageTokens = buildPageTokens(ui.posPage, totalPages);
+    const numBtns = pageTokens
+      .map((tok) => {
+        if (tok === '...') {
+          return `<span class="pos-page-ellipsis" aria-hidden="true">…</span>`;
+        }
+        const active = tok === ui.posPage ? 'active' : '';
+        return `<button type="button" class="pos-page-btn pos-page-num ${active}" data-page="${tok}">${tok}</button>`;
+      })
+      .join('');
+
+    bar.innerHTML = `
+      <div class="pos-page-controls">
+        <button type="button" class="pos-page-btn pos-page-nav" data-page="${ui.posPage - 1}" ${ui.posPage <= 1 ? 'disabled' : ''}>← Back</button>
+        <div class="pos-page-numbers">${numBtns}</div>
+        <button type="button" class="pos-page-btn pos-page-nav" data-page="${ui.posPage + 1}" ${ui.posPage >= totalPages ? 'disabled' : ''}>Next →</button>
+      </div>
+    `;
+  }
+
+  function renderPosSearchDropdown() {
+    const dd = document.getElementById('pos-search-dropdown');
+    const clearBtn = document.getElementById('btn-pos-search-clear');
+    if (clearBtn) {
+      clearBtn.classList.toggle('hidden', !ui.posSearch.trim());
+    }
+    if (!dd || !state || !Array.isArray(state.varieties)) return;
+
+    const q = ui.posSearch.trim().toLowerCase();
+    const matches = state.varieties.filter((v) => {
+      if (!q) return true;
+      return (
+        v.name.toLowerCase().includes(q) ||
+        v.ingredients_summary.toLowerCase().includes(q) ||
+        v.category.toLowerCase().includes(q)
+      );
+    });
+    const shown = matches.slice(0, q ? 8 : 5);
+    const hintLabel = q
+      ? `Matching Frankies (${matches.length})`
+      : 'Quick Frankie Suggestions';
+
+    if (!shown.length) {
+      dd.innerHTML = `<div class="pos-search-dd-empty">No Frankie matches "${escapeHtml(ui.posSearch.trim())}"</div>`;
+      return;
+    }
+
+    dd.innerHTML = `
+      <div class="pos-search-dd-head">${hintLabel}</div>
+      ${shown
+        .map(
+          (v) => `
+          <div class="pos-search-opt" data-id="${v.id}" data-name="${escapeHtml(v.name)}">
+            <div class="pos-search-opt-main">
+              <span class="pos-search-opt-name">${escapeHtml(v.name)}</span>
+              <span class="pos-search-opt-meta">${escapeHtml(v.category)} • ₹${v.selling_price} • ${v.can_make > 0 ? `${v.can_make} left` : 'Out of stock'}</span>
+            </div>
+            <button type="button" class="btn-sm-orange pos-search-opt-add js-search-quick-add" data-id="${v.id}" ${v.can_make <= 0 ? 'disabled' : ''}>+ Add</button>
+          </div>
+        `
+        )
+        .join('')}
+    `;
+  }
+
+  function renderTopSelling() {
+    const listEl = document.getElementById('pos-top-selling-list');
+    if (!listEl) return;
+    const top = (state && state.top_selling) || [];
+    if (!top.length) {
+      listEl.innerHTML = `<div class="top-selling-empty">Top selling breakdown will appear once orders are placed.</div>`;
+      return;
+    }
+    listEl.innerHTML = top
+      .map((item, idx) => {
+        const pct = Math.max(1, Math.min(100, Number(item.percent || 0)));
+        const rank = idx + 1;
+        return `
+          <div class="top-selling-row">
+            <div class="top-selling-row-top">
+              <div class="top-selling-name-wrap">
+                <span class="top-selling-rank rank-${rank <= 3 ? rank : 'other'}">#${rank}</span>
+                <div class="top-selling-text">
+                  <div class="top-selling-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</div>
+                  <div class="top-selling-sold">${item.sold_qty} sold${item.selling_price ? ` • ₹${item.selling_price}` : ''}</div>
+                </div>
+              </div>
+              <span class="top-selling-pct-pill">${pct}% Top Selling</span>
+            </div>
+            <div class="top-selling-bar-track">
+              <div class="top-selling-bar-fill rank-${rank <= 3 ? rank : 'other'}" style="width:${pct}%"></div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
   }
 
   function renderTray() {
@@ -1509,18 +1642,88 @@
       switchTab(ui.previousTab && ui.previousTab !== 'tracker' ? ui.previousTab : 'logs');
     });
 
-    // POS Search & Category Pills
-    document.getElementById('pos-search').addEventListener('input', (e) => {
-      ui.posSearch = e.target.value;
-      renderPosView();
+    // POS Search, Quick Suggestions Dropdown, Category Pills & Modern Pagination
+    const posSearchEl = document.getElementById('pos-search');
+    const posSearchDd = document.getElementById('pos-search-dropdown');
+    const posSearchClear = document.getElementById('btn-pos-search-clear');
+
+    function openPosSearchDropdown() {
+      renderPosSearchDropdown();
+      if (posSearchDd) posSearchDd.classList.remove('hidden');
+    }
+
+    if (posSearchEl) {
+      posSearchEl.addEventListener('focus', openPosSearchDropdown);
+      posSearchEl.addEventListener('click', openPosSearchDropdown);
+      posSearchEl.addEventListener('input', (e) => {
+        ui.posSearch = e.target.value;
+        ui.posPage = 1;
+        renderPosView();
+        openPosSearchDropdown();
+      });
+      posSearchEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && posSearchDd) {
+          posSearchDd.classList.add('hidden');
+          posSearchEl.blur();
+        }
+      });
+    }
+
+    if (posSearchClear) {
+      posSearchClear.addEventListener('click', () => {
+        ui.posSearch = '';
+        ui.posPage = 1;
+        if (posSearchEl) posSearchEl.value = '';
+        renderPosView();
+        openPosSearchDropdown();
+        if (posSearchEl) posSearchEl.focus();
+      });
+    }
+
+    if (posSearchDd) {
+      posSearchDd.addEventListener('click', (e) => {
+        const quickAdd = e.target.closest('.js-search-quick-add');
+        if (quickAdd) {
+          e.stopPropagation();
+          addToTray(Number(quickAdd.dataset.id));
+          return;
+        }
+        const opt = e.target.closest('.pos-search-opt');
+        if (opt) {
+          ui.posSearch = opt.dataset.name || '';
+          ui.posCat = 'All';
+          ui.posPage = 1;
+          if (posSearchEl) posSearchEl.value = ui.posSearch;
+          document.querySelectorAll('#pos-category-pills .filter-pill').forEach((p) => p.classList.toggle('active', p.dataset.cat === 'All'));
+          posSearchDd.classList.add('hidden');
+          renderPosView();
+        }
+      });
+    }
+
+    document.addEventListener('click', (e) => {
+      if (posSearchDd && !e.target.closest('#pos-search-box-wrap')) {
+        posSearchDd.classList.add('hidden');
+      }
     });
+
     document.getElementById('pos-category-pills').addEventListener('click', (e) => {
       const pill = e.target.closest('.filter-pill');
       if (!pill) return;
       ui.posCat = pill.dataset.cat;
+      ui.posPage = 1;
       document.querySelectorAll('#pos-category-pills .filter-pill').forEach((p) => p.classList.toggle('active', p === pill));
       renderPosView();
     });
+    const pagBar = document.getElementById('pos-pagination-bar');
+    if (pagBar) {
+      pagBar.addEventListener('click', (e) => {
+        const btn = e.target.closest('.pos-page-btn[data-page]');
+        if (!btn || btn.disabled) return;
+        ui.posPage = Number(btn.dataset.page || 1);
+        renderPosView();
+      });
+    }
 
     // Order Type Toggle & Tray Controls
     document.querySelectorAll('.order-type-btn').forEach((btn) => {
@@ -1774,6 +1977,8 @@
             ui.tray = [];
             ui.trackedOrderNumber = null;
             knownOrderNums.clear();
+            pendingPopupOrders = [];
+            closeModal('modal-new-order-alert');
             state = data.state;
             if (ui.activeTab === 'tracker') {
               switchTab('pos');
@@ -2164,67 +2369,86 @@
     });
   }
 
-  let latestPopupOrderNum = null;
-  function showNewOrderPopup(incomingList) {
-    const newest = incomingList && incomingList[0];
-    if (!newest) return;
-    latestPopupOrderNum = newest.order_number;
+  let pendingPopupOrders = [];
+  function dismissNewOrderPopup() {
+    pendingPopupOrders = [];
+    closeModal('modal-new-order-alert');
+  }
 
+  function renderNewOrderPopupStack() {
     const modal = document.getElementById('modal-new-order-alert');
     const subEl = document.getElementById('new-order-popup-sub');
     const bodyEl = document.getElementById('new-order-popup-body');
-    if (!modal || !bodyEl) return;
+    if (!modal || !bodyEl || !pendingPopupOrders.length) return;
 
-    const extraCount = incomingList.length > 1 ? ` (+${incomingList.length - 1} more in queue)` : '';
     if (subEl) {
-      subEl.textContent = `Token #${newest.order_number} added to Kitchen Queue${extraCount}`;
+      const cnt = pendingPopupOrders.length;
+      subEl.textContent =
+        cnt === 1
+          ? `Token #${pendingPopupOrders[0].order_number} added to Kitchen Queue`
+          : `${cnt} Customer Orders added to Kitchen Queue`;
     }
 
-    const who = newest.customer_display && newest.customer_display !== newest.order_type
-      ? newest.customer_display
-      : 'Customer App';
-    const customBadges = (newest.items || [])
-      .map((it) => {
-        const spice = (it.spice_level || 'Medium').trim() || 'Medium';
-        const note = (it.custom_note || '').trim();
-        if (!note && spice === 'Medium') return '';
-        return `<span class="new-order-custom-chip">${it.quantity}× ${escapeHtml(it.frankie_name)}: ${escapeHtml(note ? `${spice} • ${note}` : spice)}</span>`;
+    bodyEl.innerHTML = `<div class="new-order-popup-stack">${pendingPopupOrders
+      .map((ord, idx) => {
+        const who = ord.customer_display && ord.customer_display !== ord.order_type
+          ? ord.customer_display
+          : 'Customer App';
+        const customBadges = (ord.items || [])
+          .map((it) => {
+            const spice = (it.spice_level || 'Medium').trim() || 'Medium';
+            const note = (it.custom_note || '').trim();
+            if (!note && spice === 'Medium') return '';
+            return `<span class="new-order-custom-chip">${it.quantity}× ${escapeHtml(it.frankie_name)}: ${escapeHtml(note ? `${spice} • ${note}` : spice)}</span>`;
+          })
+          .filter(Boolean)
+          .join('');
+        return `
+          <div class="new-order-stack-item" data-order="${ord.order_number}">
+            <div class="new-order-meta-row">
+              <span class="tracker-order-pill">#${ord.order_number}</span>
+              ${ord.source === 'Customer App' ? '<span class="online-source-pill">Customer App</span>' : ''}
+              <span class="new-order-time-txt">${escapeHtml(ord.time_label || '')} • ${escapeHtml(ord.order_type || '')}</span>
+            </div>
+            <div class="new-order-customer-name">${idx + 1}. ${escapeHtml(who)}</div>
+            <div class="new-order-items-box">${escapeHtml(ord.items_summary || '')}</div>
+            ${customBadges ? `<div class="new-order-custom-wrap">${customBadges}</div>` : ''}
+            <div class="new-order-total-row">
+              <span>${escapeHtml(ord.payment_method || 'Cash on Delivery')} • <strong>₹${ord.total}</strong></span>
+              <button type="button" class="btn-outline btn-xs js-popup-track-order" data-order="${ord.order_number}">Track →</button>
+            </div>
+          </div>
+        `;
       })
-      .filter(Boolean)
-      .join('');
-
-    bodyEl.innerHTML = `
-      <div class="new-order-meta-row">
-        <span class="tracker-order-pill">#${newest.order_number}</span>
-        ${newest.source === 'Customer App' ? '<span class="online-source-pill">Customer App</span>' : ''}
-        <span class="new-order-time-txt">${escapeHtml(newest.time_label || '')} • ${escapeHtml(newest.order_type || '')}</span>
-      </div>
-      <div class="new-order-customer-name">${escapeHtml(who)}</div>
-      <div class="new-order-items-box">${escapeHtml(newest.items_summary || '')}</div>
-      ${customBadges ? `<div class="new-order-custom-wrap">${customBadges}</div>` : ''}
-      <div class="new-order-total-row">
-        <span>${escapeHtml(newest.payment_method || 'Cash on Delivery')}</span>
-        <strong>Total: ₹${newest.total}</strong>
-      </div>
-    `;
-
-    const trackBtn = document.getElementById('btn-new-order-track');
-    if (trackBtn) {
-      trackBtn.onclick = () => {
-        closeModal('modal-new-order-alert');
-        if (latestPopupOrderNum) {
-          openOrderTracker(latestPopupOrderNum, 'pos');
-        }
-      };
-    }
+      .join('')}</div>`;
 
     openModal('modal-new-order-alert');
+  }
+
+  function showNewOrderPopup(incomingList) {
+    if (!incomingList || !incomingList.length) return;
+    const ordered = [...incomingList].sort((a, b) => Number(a.order_number) - Number(b.order_number));
+    ordered.forEach((ord) => {
+      if (!pendingPopupOrders.some((x) => Number(x.order_number) === Number(ord.order_number))) {
+        pendingPopupOrders.push(ord);
+      }
+    });
+    renderNewOrderPopupStack();
   }
 
   const newOrderModalEl = document.getElementById('modal-new-order-alert');
   if (newOrderModalEl) {
     newOrderModalEl.addEventListener('click', (e) => {
-      if (e.target === newOrderModalEl) closeModal('modal-new-order-alert');
+      const trackBtn = e.target.closest('.js-popup-track-order');
+      if (trackBtn) {
+        const ordNum = Number(trackBtn.dataset.order);
+        dismissNewOrderPopup();
+        if (ordNum) openOrderTracker(ordNum, 'pos');
+        return;
+      }
+      if (e.target.closest('[data-close="modal-new-order-alert"]') || e.target === newOrderModalEl) {
+        dismissNewOrderPopup();
+      }
     });
   }
 
@@ -2232,8 +2456,8 @@
     let pollInFlight = false;
     setInterval(async () => {
       if (document.visibilityState === 'hidden' || pollInFlight) return;
-      const anyModalOpen = Boolean(document.querySelector('.modal-backdrop:not(.hidden)'));
-      if (anyModalOpen) return;
+      const otherModalOpen = Boolean(document.querySelector('.modal-backdrop:not(.hidden):not(#modal-new-order-alert)'));
+      if (otherModalOpen) return;
 
       const activeTag = document.activeElement ? document.activeElement.tagName : '';
       const typingInsideEditableTab =

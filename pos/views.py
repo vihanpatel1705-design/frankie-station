@@ -251,6 +251,23 @@ def build_state_payload(user=None, sync_cloud=False):
     if sold_by_frankie:
         bestseller_name, bestseller_qty = max(sold_by_frankie.items(), key=lambda kv: kv[1])
 
+    var_by_name = {v['name']: v for v in varieties_data}
+    total_sold_qty = sum(sold_by_frankie.values())
+    top_selling = []
+    if total_sold_qty > 0:
+        for fname, qty in sorted(sold_by_frankie.items(), key=lambda kv: (-kv[1], kv[0])):
+            if qty <= 0:
+                continue
+            vm = var_by_name.get(fname)
+            top_selling.append({
+                'id': vm['id'] if vm else None,
+                'name': fname,
+                'sold_qty': qty,
+                'percent': round_half_up((qty * 100.0) / total_sold_qty),
+                'selling_price': vm['selling_price'] if vm else 0,
+                'can_make': vm['can_make'] if vm else 0,
+            })
+
     order_customer_map = {o['order_number']: o['customer_display'] for o in orders_data}
     logs_data = [
         {
@@ -274,6 +291,7 @@ def build_state_payload(user=None, sync_cloud=False):
         'varieties': varieties_data,
         'orders': orders_data,
         'logs': logs_data,
+        'top_selling': top_selling[:5],
         'tracker_steps': Order.TRACKER_STEPS,
         'cloud_sync': cloud_status,
         'stats': {
