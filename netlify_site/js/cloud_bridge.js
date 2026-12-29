@@ -72,6 +72,7 @@
   function formatOrder(o) {
     var step = o.status === 'Completed' ? 5 : Math.max(1, Math.min(5, Number(o.tracker_step || 1)));
     var isCancelled = o.status === 'Cancelled';
+    var canCancel = o.can_cancel !== undefined ? (Boolean(o.can_cancel) && o.status === 'Preparing') : o.status === 'Preparing';
     var items = (o.items || []).map(function (it) {
       return Object.assign({}, it, {
         spice_level: (it.spice_level || 'Medium').trim() || 'Medium',
@@ -99,6 +100,9 @@
       order_number: Number(o.order_number),
       provisional_number: o.provisional_number ? Number(o.provisional_number) : Number(o.order_number),
       cloud_doc_id: o.cloud_doc_id || '',
+      station_epoch: o.station_epoch || '',
+      source: o.source || 'Customer App',
+      created_at_iso: o.created_at_iso || '',
       customer_uid: o.customer_uid || '',
       pos_synced: Boolean(o.pos_synced),
       cancel_requested: Boolean(o.cancel_requested),
@@ -117,7 +121,7 @@
       status: o.status || 'Preparing',
       tracker_step: step,
       progress_pct: isCancelled ? 0 : Math.round(((step - 1) / 4) * 100),
-      can_cancel: o.status === 'Preparing',
+      can_cancel: canCancel,
       steps: buildSteps(step, isCancelled),
       items: items,
       items_summary: itemsSummary,
@@ -301,6 +305,7 @@
 
     var STORAGE_MENU = storagePrefix + '_menu_v1';
     var STORAGE_NEXT_NUM = storagePrefix + '_next_num_v1';
+    var STORAGE_EPOCH = storagePrefix + '_station_epoch_v1';
 
     function readAuthUser() {
       try {
@@ -595,6 +600,53 @@
       });
     }
 
+    function getSavedEpoch() {
+      return String(localStorage.getItem(STORAGE_EPOCH) || '').trim();
+    }
+
+    function applyStationEpoch(newEpoch) {
+      var nextEp = String(newEpoch || '').trim();
+      if (!nextEp) return;
+      var prevEp = getSavedEpoch();
+      if (prevEp && prevEp !== nextEp) {
+        saveOrdersList([]);
+        try {
+          localStorage.removeItem('fs_customer_order_nums_v2_' + uidSuffix);
+          localStorage.removeItem('fs_customer_tracked_num_v2_' + uidSuffix);
+        } catch (_err) {}
+      }
+      localStorage.setItem(STORAGE_EPOCH, nextEp);
+    }
+
+    function fetchLiveTrackerFromCloud() {
+      if (!hasFirestoreCloud()) {
+        return Promise.resolve(null);
+      }
+      return firestoreFetch('/station_config/live_tracker', { method: 'GET' })
+        .then(function (res) {
+          if (!res.ok || !res.json || !res.json.fields) return null;
+          var data = decodeFsFields(res.json.fields);
+          if (data.station_epoch) applyStationEpoch(data.station_epoch);
+          var list = Array.isArray(data.orders) ? data.orders : [];
+          var byNumber = {};
+          var byDocId = {};
+          list.forEach(function (ord) {
+            var numKey = Number(ord.order_number);
+            if (numKey) byNumber[numKey] = ord;
+            if (ord.cloud_doc_id) byDocId[ord.cloud_doc_id] = ord;
+          });
+          return {
+            station_epoch: String(data.station_epoch || ''),
+            orders: list,
+            byNumber: byNumber,
+            byDocId: byDocId,
+          };
+        })
+        .catch(function () {
+          return null;
+        });
+    }
+
     function syncLiveMenuFromCloud() {
       if (!hasFirestoreCloud()) {
         return Promise.resolve(getLocalMenuPayload());
@@ -605,6 +657,7 @@
             return getLocalMenuPayload();
           }
           var payload = decodeFsFields(res.json.fields);
+          if (payload.station_epoch) applyStationEpoch(payload.station_epoch);
           if (Array.isArray(payload.items) && payload.items.length) {
             var normalized = payload.items.map(function (it) {
               return Object.assign({}, it, {
@@ -630,25 +683,76 @@
         });
     }
 
-    function mergeCloudOrdersIntoLocal(cloudDocs) {
+    function overlayLiveTrackerOrder(baseOrd, posOrd, canCancelOverride) {
+      var merged = Object.assign({}, baseOrd || {}, {
+        order_number: Number(posOrd.order_number),
+        cloud_doc_id: posOrd.cloud_doc_id || (baseOrd && baseOrd.cloud_doc_id) || '',
+        station_epoch: posOrd.station_epoch || (baseOrd && baseOrd.station_epoch) || getSavedEpoch(),
+        source: posOrd.source || (baseOrd && baseOrd.source) || 'Counter POS',
+        order_type: posOrd.order_type || (baseOrd && baseOrd.order_type) || 'Takeaway / Parcel',
+        customer_name: posOrd.customer_name || (baseOrd && baseOrd.customer_name) || 'Customer',
+        payment_method: posOrd.payment_method || (baseOrd && baseOrd.payment_method) || 'Cash on Delivery',
+        order_date: posOrd.order_date || (baseOrd && baseOrd.order_date) || todayIso(),
+        time_label: posOrd.time_label || (baseOrd && baseOrd.time_label) || nowTimeLabel(),
+        subtotal: Number(posOrd.subtotal !== undefined ? posOrd.subtotal : (baseOrd && baseOrd.subtotal) || 0),
+        gst: Number(posOrd.gst !== undefined ? posOrd.gst : (baseOrd && baseOrd.gst) || 0),
+        total: Number(posOrd.total !== undefined ? posOrd.total : (baseOrd && baseOrd.total) || 0),
+        status: posOrd.status,
+        tracker_step: Number(posOrd.tracker_step || 1),
+        pos_synced: true,
+        items: Array.isArray(posOrd.items) && posOrd.items.length ? posOrd.items : ((baseOrd && baseOrd.items) || []),
+        customizations_summary:
+          posOrd.customizations_summary !== undefined
+            ? posOrd.customizations_summary
+            : (baseOrd && baseOrd.customizations_summary) || '',
+        created_at_iso: (baseOrd && baseOrd.created_at_iso) || posOrd.created_at_iso || '',
+      });
+      if (canCancelOverride !== undefined) {
+        merged.can_cancel = canCancelOverride;
+      }
+      return formatOrder(merged);
+    }
+
+    function mergeCloudOrdersIntoLocal(cloudDocs, liveTracker) {
       var local = getOrdersList();
+      var liveEpoch = (liveTracker && liveTracker.station_epoch) || getSavedEpoch();
+      var hasTrackerSnapshot = Boolean(liveTracker && Array.isArray(liveTracker.orders) && liveTracker.orders.length > 0);
       var byDocId = {};
+      var merged = [];
+
       cloudDocs.forEach(function (cd) {
-        if (cd.cloud_doc_id) byDocId[cd.cloud_doc_id] = true;
+        if (liveEpoch && cd.station_epoch && cd.station_epoch !== liveEpoch) {
+          return;
+        }
+        var docId = cd.cloud_doc_id || '';
+        if (hasTrackerSnapshot && cd.pos_synced) {
+          var livePosMatch = docId ? liveTracker.byDocId[docId] : null;
+          if (livePosMatch) {
+            if (docId) byDocId[docId] = true;
+            merged.push(overlayLiveTrackerOrder(Object.assign({ customer_uid: authUser.uid }, cd), livePosMatch, livePosMatch.status === 'Preparing'));
+            return;
+          }
+          // Pre-reset legacy doc missing from current POS DB snapshot -> drop to prevent stale #117 collisions
+          if (!cd.station_epoch || liveTracker.orders.length < 80 || liveTracker.byNumber[Number(cd.order_number)]) {
+            return;
+          }
+        }
+        if (docId) byDocId[docId] = true;
+        merged.push(formatOrder(Object.assign({ customer_uid: authUser.uid }, cd)));
       });
-      // Keep only authoritative Firestore docs for this customer UID plus unsynced offline pending orders of this user
-      var merged = cloudDocs.map(function (cd) {
-        return formatOrder(Object.assign({ customer_uid: authUser.uid }, cd));
-      });
+
       local.forEach(function (lo) {
         if (lo.customer_uid && lo.customer_uid !== authUser.uid) return;
         if (!lo.cloud_doc_id && hasFirestoreCloud()) return;
+        if (liveEpoch && lo.station_epoch && lo.station_epoch !== liveEpoch) return;
         if (lo.cloud_doc_id && !byDocId[lo.cloud_doc_id] && !lo.pos_synced) {
           merged.push(formatOrder(lo));
         }
       });
 
       merged.sort(function (a, b) {
+        var cmpTime = String(b.created_at_iso || '').localeCompare(String(a.created_at_iso || ''));
+        if (cmpTime !== 0) return cmpTime;
         return Number(b.order_number || 0) - Number(a.order_number || 0);
       });
       saveOrdersList(merged.slice(0, 50));
@@ -669,15 +773,22 @@
               value: encodeFsValue(authUser.uid),
             },
           },
-          limit: 40,
+          limit: 60,
         },
       };
-      return firestoreFetch(':runQuery', {
-        method: 'POST',
-        body: JSON.stringify(queryBody),
-      })
-        .then(function (res) {
-          if (!res.ok || !Array.isArray(res.json)) {
+      return Promise.all([
+        firestoreFetch(':runQuery', {
+          method: 'POST',
+          body: JSON.stringify(queryBody),
+        }).catch(function () {
+          return { ok: false, json: null };
+        }),
+        fetchLiveTrackerFromCloud(),
+      ])
+        .then(function (pair) {
+          var res = pair[0];
+          var liveTracker = pair[1];
+          if (!res || !res.ok || !Array.isArray(res.json)) {
             return getOrdersList();
           }
           var docs = [];
@@ -691,7 +802,7 @@
               docs.push(parsed);
             }
           });
-          return mergeCloudOrdersIntoLocal(docs);
+          return mergeCloudOrdersIntoLocal(docs, liveTracker);
         })
         .catch(function () {
           return getOrdersList();
@@ -701,8 +812,13 @@
     function findLocalOrderByNumber(orderNum) {
       var list = getOrdersList();
       for (var i = 0; i < list.length; i++) {
-        if (Number(list[i].order_number) === Number(orderNum) || Number(list[i].provisional_number) === Number(orderNum)) {
+        if (Number(list[i].order_number) === Number(orderNum)) {
           return { list: list, idx: i, order: list[i] };
+        }
+      }
+      for (var j = 0; j < list.length; j++) {
+        if (!list[j].pos_synced && Number(list[j].provisional_number) === Number(orderNum)) {
+          return { list: list, idx: j, order: list[j] };
         }
       }
       return { list: list, idx: -1, order: null };
@@ -779,6 +895,7 @@
 
       var rawOrder = {
         cloud_doc_id: docId,
+        station_epoch: getSavedEpoch(),
         customer_uid: authUser.uid,
         customer_email: authUser.email || '',
         order_number: nextNum,
@@ -1050,33 +1167,102 @@
       if (detailMatch) {
         var targetNum = Number(detailMatch[1]);
         var hit = findLocalOrderByNumber(targetNum);
-        if (hit.order && hit.order.cloud_doc_id && hasFirestoreCloud()) {
-          return firestoreFetch('/customer_orders/' + encodeURIComponent(hit.order.cloud_doc_id), { method: 'GET' })
-            .then(function (res) {
-              if (res.ok && res.json && res.json.fields) {
-                var fresh = decodeFsFields(res.json.fields);
-                fresh.cloud_doc_id = hit.order.cloud_doc_id;
-                var fmt = formatOrder(Object.assign({}, hit.order, fresh));
-                var cur = getOrdersList();
-                cur[hit.idx] = fmt;
-                saveOrdersList(cur);
-                return makeJsonResponse({ ok: true, order: fmt }, 200);
-              }
-              return makeJsonResponse({ ok: true, order: hit.order }, 200);
-            })
-            .catch(function () {
-              return makeJsonResponse({ ok: true, order: hit.order }, 200);
-            });
+
+        if (!hasFirestoreCloud()) {
+          if (hit.order) return makeJsonResponse({ ok: true, order: hit.order }, 200);
+          return makeJsonResponse({ ok: false, error: 'Order #' + targetNum + ' was not found.' }, 404);
         }
-        return fetchCloudOrdersForUser().then(function (allNow) {
-          var found = allNow.find(function (o) {
-            return Number(o.order_number) === targetNum || Number(o.provisional_number) === targetNum;
+
+        return (function () {
+          // If the user has an unsynced pending order with this provisional number, check its own doc first
+          var checkUnsyncedFirst =
+            hit.order && hit.order.cloud_doc_id && !hit.order.pos_synced
+              ? firestoreFetch('/customer_orders/' + encodeURIComponent(hit.order.cloud_doc_id), { method: 'GET' })
+                  .then(function (r) {
+                    if (r.ok && r.json && r.json.fields) {
+                      var f = decodeFsFields(r.json.fields);
+                      f.cloud_doc_id = hit.order.cloud_doc_id;
+                      return f;
+                    }
+                    return null;
+                  })
+                  .catch(function () {
+                    return null;
+                  })
+              : Promise.resolve(null);
+
+          return Promise.all([checkUnsyncedFirst, fetchLiveTrackerFromCloud()]).then(function (pair) {
+            var unsyncedFresh = pair[0];
+            var liveTracker = pair[1];
+            var effectiveNum =
+              unsyncedFresh && unsyncedFresh.pos_synced && Number(unsyncedFresh.order_number)
+                ? Number(unsyncedFresh.order_number)
+                : targetNum;
+
+            // 1. Prefer live POS tracker snapshot whenever POS has pushed it
+            var posOrd =
+              (liveTracker && unsyncedFresh && unsyncedFresh.cloud_doc_id && liveTracker.byDocId[unsyncedFresh.cloud_doc_id]) ||
+              (liveTracker && liveTracker.byNumber[effectiveNum]) ||
+              null;
+
+            if (posOrd) {
+              if (posOrd.cloud_doc_id) {
+                return firestoreFetch('/customer_orders/' + encodeURIComponent(posOrd.cloud_doc_id), { method: 'GET' })
+                  .then(function (ownerRes) {
+                    if (ownerRes.ok && ownerRes.json && ownerRes.json.fields) {
+                      var ownData = decodeFsFields(ownerRes.json.fields);
+                      ownData.cloud_doc_id = posOrd.cloud_doc_id;
+                      var fmtOwn = overlayLiveTrackerOrder(
+                        ownData,
+                        posOrd,
+                        posOrd.status === 'Preparing' && (!ownData.customer_uid || ownData.customer_uid === authUser.uid)
+                      );
+                      var curList = getOrdersList().filter(function (o) {
+                        return o.cloud_doc_id !== fmtOwn.cloud_doc_id && Number(o.order_number) !== Number(fmtOwn.order_number);
+                      });
+                      curList.unshift(fmtOwn);
+                      saveOrdersList(curList.slice(0, 50));
+                      return makeJsonResponse({ ok: true, order: fmtOwn }, 200);
+                    }
+                    return makeJsonResponse({ ok: true, order: overlayLiveTrackerOrder({}, posOrd, false) }, 200);
+                  })
+                  .catch(function () {
+                    var localFallback =
+                      hit.order && hit.order.cloud_doc_id === posOrd.cloud_doc_id ? hit.order : {};
+                    return makeJsonResponse(
+                      { ok: true, order: overlayLiveTrackerOrder(localFallback, posOrd, Boolean(localFallback.cloud_doc_id)) },
+                      200
+                    );
+                  });
+              }
+              return makeJsonResponse({ ok: true, order: overlayLiveTrackerOrder({}, posOrd, false) }, 200);
+            }
+
+            // 2. Pending unsynced order placed moments ago before POS pushed live_tracker
+            if (unsyncedFresh) {
+              var fmtFresh = formatOrder(Object.assign({}, hit.order, unsyncedFresh));
+              var listNow = getOrdersList();
+              if (hit.idx >= 0) listNow[hit.idx] = fmtFresh;
+              saveOrdersList(listNow);
+              return makeJsonResponse({ ok: true, order: fmtFresh }, 200);
+            }
+
+            // 3. Reconcile full user orders from Firestore and search by exact order_number
+            return fetchCloudOrdersForUser().then(function (allNow) {
+              var found =
+                allNow.find(function (o) {
+                  return Number(o.order_number) === targetNum;
+                }) ||
+                allNow.find(function (o) {
+                  return !o.pos_synced && Number(o.provisional_number) === targetNum;
+                });
+              if (!found) {
+                return makeJsonResponse({ ok: false, error: 'Order #' + targetNum + ' was not found.' }, 404);
+              }
+              return makeJsonResponse({ ok: true, order: found }, 200);
+            });
           });
-          if (!found) {
-            return makeJsonResponse({ ok: false, error: 'Order #' + targetNum + ' was not found.' }, 404);
-          }
-          return makeJsonResponse({ ok: true, order: found }, 200);
-        });
+        })();
       }
 
       return nativeFetch ? nativeFetch(url, fetchOpts) : Promise.reject(new Error('Unsupported request'));

@@ -1,5 +1,7 @@
 """Shared atomic order, cancellation, and menu serialization services for POS & Customer APIs."""
 
+import uuid
+
 from django.db import transaction
 from django.utils import timezone
 
@@ -61,6 +63,9 @@ def get_or_create_meta(for_update=False):
         meta, _ = StationMeta.objects.get_or_create(pk=1)
         if for_update:
             meta = StationMeta.objects.select_for_update().get(pk=1)
+    if not meta.sync_epoch:
+        meta.sync_epoch = uuid.uuid4().hex[:12]
+        meta.save(update_fields=['sync_epoch'])
     return meta
 
 
@@ -129,6 +134,7 @@ def serialize_customer_menu():
         'kitchen_open': True,
         'preparing_count': preparing_cnt,
         'next_order_number': next_num,
+        'station_epoch': meta.sync_epoch,
         'items': items,
     }
 
@@ -199,6 +205,7 @@ def serialize_order_for_customer(order):
         'payment_method': (order.payment_method or 'Counter POS'),
         'order_date': order.order_date.isoformat() if order.order_date else '',
         'time_label': order.time_label,
+        'created_at_iso': order.created_at.isoformat() if order.created_at else '',
         'subtotal': order.subtotal,
         'gst': order.gst,
         'total': order.total,
@@ -210,6 +217,24 @@ def serialize_order_for_customer(order):
         'items': items,
         'items_summary': ', '.join(f"{it['quantity']}× {it['frankie_name']}" for it in items),
         'customizations_summary': format_order_customizations_summary(items),
+    }
+
+
+def serialize_tracker_snapshot(limit=60):
+    """Build lightweight authoritative order tracker snapshot for Firestore (`station_config/live_tracker`)."""
+    meta = get_or_create_meta(for_update=False)
+    epoch = meta.sync_epoch
+    orders_qs = Order.objects.prefetch_related('items').order_by('-order_number')[:limit]
+    safe_orders = []
+    for order in orders_qs:
+        s = serialize_order_for_customer(order)
+        s.pop('customer_note', None)
+        s.pop('customer_display', None)
+        s['station_epoch'] = epoch
+        safe_orders.append(s)
+    return {
+        'station_epoch': epoch,
+        'orders': safe_orders,
     }
 
 

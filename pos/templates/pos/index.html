@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20261228n" />
+  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20261228o" />
 </head>
 <body class="{% if not is_admin %}role-cashier{% endif %}">
   <div class="app-shell">
@@ -1107,6 +1107,27 @@
     </div>
   </div>
 
+  <!-- MODAL: New Customer Order Alert (Centered Popup) -->
+  <div class="modal-backdrop hidden" id="modal-new-order-alert">
+    <div class="modal-box new-order-popup-box">
+      <div class="new-order-popup-head">
+        <div class="new-order-popup-badge-row">
+          <span class="new-order-check-dot" aria-hidden="true">✓</span>
+          <div>
+            <div class="new-order-popup-title">New Order Placed!</div>
+            <div class="new-order-popup-sub" id="new-order-popup-sub">Added to Kitchen Queue</div>
+          </div>
+        </div>
+        <button type="button" class="modal-close" data-close="modal-new-order-alert" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body new-order-popup-body" id="new-order-popup-body"></div>
+      <div class="new-order-popup-footer">
+        <button type="button" class="btn-outline" id="btn-new-order-track">Track Order →</button>
+        <button type="button" class="btn-primary" id="btn-new-order-ok" data-close="modal-new-order-alert">Got It</button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: Confirmation Dialog -->
   <div class="modal-backdrop hidden" id="modal-confirm">
     <div class="modal-box modal-sm">
@@ -1132,6 +1153,6 @@
   {{ initial_tracker_order|json_script:"initial-tracker-order" }}
   {{ firebase_web_config|json_script:"firebase-web-config" }}
   <script type="module" src="{% static 'pos/js/firebase_auth.js' %}"></script>
-  <script src="{% static 'pos/js/app.js' %}?v=20261228n"></script>
+  <script src="{% static 'pos/js/app.js' %}?v=20261228o"></script>
 </body>
 </html>

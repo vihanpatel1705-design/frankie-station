@@ -28,6 +28,7 @@ class StationMeta(models.Model):
     base_frankies = models.IntegerField(default=25)
     base_bestseller_name = models.CharField(max_length=150, default='Franki Station Special')
     base_bestseller_qty = models.IntegerField(default=13)
+    sync_epoch = models.CharField(max_length=40, blank=True, default='')
 
     class Meta:
         verbose_name_plural = 'Station Metadata'

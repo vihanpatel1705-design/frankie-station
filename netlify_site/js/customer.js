@@ -1276,7 +1276,7 @@
       })
       .join('');
 
-    const canCancelTracked = trackedOrder.status === 'Preparing';
+    const canCancelTracked = trackedOrder.status === 'Preparing' && trackedOrder.can_cancel !== false;
     const progressSectionHtml = isCancelled
       ? `
         <div class="cancelled-tracker-card">
@@ -1573,21 +1573,33 @@
         return;
       }
       trackedOrder = data.order;
-      myOrders = [
-        data.order,
-        ...(myOrders || []).filter(
+      const isOwnOrder =
+        (myOrders || []).some(
           (o) =>
-            o.order_number !== data.order.order_number &&
-            !(data.order.cloud_doc_id && o.cloud_doc_id === data.order.cloud_doc_id)
-        ),
-      ];
+            o.order_number === data.order.order_number ||
+            (data.order.cloud_doc_id && o.cloud_doc_id === data.order.cloud_doc_id)
+        ) ||
+        Boolean(
+          data.order.cloud_doc_id &&
+            (!data.order.customer_uid || (currentUser && data.order.customer_uid === currentUser.uid))
+        );
+      if (isOwnOrder) {
+        myOrders = [
+          data.order,
+          ...(myOrders || []).filter(
+            (o) =>
+              o.order_number !== data.order.order_number &&
+              !(data.order.cloud_doc_id && o.cloud_doc_id === data.order.cloud_doc_id)
+          ),
+        ];
+      }
       document.getElementById('track-order-input').value = trackedOrder.order_number;
       try {
         localStorage.setItem(STORAGE_TRACKED_NUM_KEY, String(trackedOrder.order_number));
       } catch {
         // Ignore storage error
       }
-      if (!ui.savedOrderNums.includes(trackedOrder.order_number)) {
+      if (isOwnOrder && !ui.savedOrderNums.includes(trackedOrder.order_number)) {
         ui.savedOrderNums = [trackedOrder.order_number, ...ui.savedOrderNums].slice(0, 20);
         saveJsonStorage(STORAGE_ORDER_NUMS_KEY, ui.savedOrderNums);
       }

@@ -1,6 +1,8 @@
 """Bidirectional Firebase Cloud Firestore sync between Frankie Station POS and Customer Apps."""
 
 from datetime import datetime, timezone as dt_timezone
+import hashlib
+import json
 import threading
 import time
 
@@ -13,13 +15,16 @@ from .order_service import (
     OrderActionError,
     cancel_pos_order_atomic,
     create_pos_order_atomic,
+    get_or_create_meta,
     serialize_customer_menu,
     serialize_order_for_customer,
+    serialize_tracker_snapshot,
 )
 
 _SYNC_LOCK = threading.Lock()
 _LAST_POLL_TS = 0.0
 _MENU_PUSHED_ONCE = False
+_LAST_TRACKER_HASH = None
 _LAST_STATUS = {
     'enabled': False,
     'state': 'idle',
@@ -139,11 +144,25 @@ def _pull_pending_orders(db):
         return False
 
     snaps.sort(key=lambda s: str((s.to_dict() or {}).get('created_at_iso') or ''))
+    current_epoch = get_or_create_meta(for_update=False).sync_epoch
     menu_changed = False
 
     for snap in snaps:
         doc_id = snap.id
         data = snap.to_dict() or {}
+        doc_epoch = str(data.get('station_epoch') or '').strip()
+        if doc_epoch and current_epoch and doc_epoch != current_epoch:
+            snap.reference.set(
+                {
+                    'pos_synced': True,
+                    'status': 'Cancelled',
+                    'cancel_reason': 'Order expired after POS session reset.',
+                    'synced_at_iso': _now_iso(),
+                },
+                merge=True,
+            )
+            continue
+
         was_pre_cancelled = data.get('status') == 'Cancelled'
 
         note_text = _format_online_customer_note(data)
@@ -168,6 +187,7 @@ def _pull_pending_orders(db):
             serialized = serialize_order_for_customer(order)
             cloud_patch = {
                 'pos_synced': True,
+                'station_epoch': current_epoch,
                 'order_number': order.order_number,
                 'status': order.status,
                 'tracker_step': max(1, min(5, int(order.tracker_step or 1))),
@@ -262,6 +282,48 @@ def _process_cancel_requests(db):
     return menu_changed
 
 
+def push_tracker_snapshot_to_cloud(db=None, force=False):
+    """Push lightweight authoritative order tracker snapshot (`station_config/live_tracker`)."""
+    global _LAST_TRACKER_HASH
+    if not is_cloud_sync_enabled():
+        return False
+    try:
+        client = db or get_firestore_client()
+        payload = serialize_tracker_snapshot()
+        digest = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, ensure_ascii=False).encode('utf-8')
+        ).hexdigest()
+        if not force and digest == _LAST_TRACKER_HASH:
+            return True
+        payload['updated_at_iso'] = _now_iso()
+        client.collection('station_config').document('live_tracker').set(payload)
+        _LAST_TRACKER_HASH = digest
+        return True
+    except Exception:
+        return False
+
+
+def reset_cloud_orders_for_new_epoch():
+    """Clear previous demo customer_orders in Firestore when POS Demo Data resets."""
+    global _LAST_TRACKER_HASH, _MENU_PUSHED_ONCE
+    _LAST_TRACKER_HASH = None
+    _MENU_PUSHED_ONCE = False
+    if not is_cloud_sync_enabled():
+        return False
+    try:
+        client = get_firestore_client()
+        col = client.collection('customer_orders')
+        if hasattr(col, 'limit'):
+            for snap in col.limit(200).stream():
+                try:
+                    snap.reference.delete()
+                except Exception:
+                    pass
+        return True
+    except Exception:
+        return False
+
+
 def push_menu_to_cloud(db=None):
     global _MENU_PUSHED_ONCE, _LAST_STATUS
     if not is_cloud_sync_enabled():
@@ -272,6 +334,7 @@ def push_menu_to_cloud(db=None):
         payload = serialize_customer_menu()
         payload['updated_at_iso'] = _now_iso()
         client.collection('station_config').document('live_menu').set(payload)
+        push_tracker_snapshot_to_cloud(db=client)
         _MENU_PUSHED_ONCE = True
         _LAST_STATUS = {
             'enabled': True,
@@ -304,22 +367,24 @@ def push_order_to_cloud(order):
     """Push tracker step, Ready, or Cancelled updates from POS back to Customer App."""
     if not order or not is_cloud_sync_enabled():
         return False
-    if not order.external_ref:
-        return False
     try:
         client = get_firestore_client()
+        current_epoch = get_or_create_meta(for_update=False).sync_epoch
         step = 5 if order.status == 'Completed' else max(1, min(5, int(order.tracker_step or 1)))
-        client.collection('customer_orders').document(order.external_ref).set(
-            {
-                'pos_synced': True,
-                'order_number': order.order_number,
-                'status': order.status,
-                'tracker_step': step,
-                'cancel_requested': False,
-                'updated_at_iso': _now_iso(),
-            },
-            merge=True,
-        )
+        if order.external_ref:
+            client.collection('customer_orders').document(order.external_ref).set(
+                {
+                    'pos_synced': True,
+                    'station_epoch': current_epoch,
+                    'order_number': order.order_number,
+                    'status': order.status,
+                    'tracker_step': step,
+                    'cancel_requested': False,
+                    'updated_at_iso': _now_iso(),
+                },
+                merge=True,
+            )
+        push_tracker_snapshot_to_cloud(db=client, force=True)
         return True
     except Exception:
         return False
@@ -353,6 +418,7 @@ def sync_with_cloud(force=False, force_menu=False, min_poll_interval=1.8):
         if force_menu or orders_changed or cancels_changed or not _MENU_PUSHED_ONCE:
             push_menu_to_cloud(db=db)
         else:
+            push_tracker_snapshot_to_cloud(db=db, force=False)
             _LAST_STATUS = {
                 'enabled': True,
                 'state': 'active',

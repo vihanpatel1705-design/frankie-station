@@ -826,6 +826,7 @@ class CustomerPosIntegrationTests(TestCase):
         fake_db = FakeFirestore()
         cloud_sync._LAST_POLL_TS = 0.0
         cloud_sync._MENU_PUSHED_ONCE = False
+        cloud_sync._LAST_TRACKER_HASH = None
 
         with override_settings(
             ENABLE_CLOUD_SYNC=True,
@@ -843,6 +844,37 @@ class CustomerPosIntegrationTests(TestCase):
             self.assertEqual(ord_num, 114)
             self.assertEqual(Order.objects.filter(external_ref='app_cloud_1').count(), 1)
             self.assertIn('live_menu', store_docs['station_config'])
+            self.assertIn('live_tracker', store_docs['station_config'])
+            lt_orders = store_docs['station_config']['live_tracker']['orders']
+            lt_114 = next(o for o in lt_orders if o['order_number'] == 114)
+            self.assertEqual(lt_114['tracker_step'], 1)
+            self.assertEqual(lt_114['status'], 'Preparing')
+
+            # Advance POS order #114 to Step 3 and push tracker -> live_tracker reflects Step 3 immediately
+            ord_step = Order.objects.get(order_number=114)
+            ord_step.tracker_step = 3
+            ord_step.save(update_fields=['tracker_step'])
+            cloud_sync.push_order_to_cloud(ord_step)
+            lt_114_after = next(
+                o for o in store_docs['station_config']['live_tracker']['orders'] if o['order_number'] == 114
+            )
+            self.assertEqual(lt_114_after['tracker_step'], 3)
+            self.assertEqual(store_docs['customer_orders']['app_cloud_1']['tracker_step'], 3)
+
+            # Stale order from previous station_epoch is expired instead of colliding
+            store_docs['customer_orders']['app_stale_epoch'] = {
+                'customer_uid': 'uid-old',
+                'customer_name': 'Old User',
+                'station_epoch': 'old_epoch_000',
+                'items': [{'menu_item_id': 999, 'frankie_name': 'Classic Veg Frankie', 'quantity': 1}],
+                'status': 'Preparing',
+                'tracker_step': 1,
+                'pos_synced': False,
+                'created_at_iso': '2026-12-23T10:00:00+00:00',
+            }
+            cloud_sync.sync_with_cloud(force=True)
+            self.assertFalse(Order.objects.filter(external_ref='app_stale_epoch').exists())
+            self.assertEqual(store_docs['customer_orders']['app_stale_epoch']['status'], 'Cancelled')
 
             # Second pass cannot duplicate the order
             store_docs['customer_orders']['app_cloud_1']['pos_synced'] = False
@@ -985,6 +1017,7 @@ class CustomerPosIntegrationTests(TestCase):
 
         cloud_sync._LAST_POLL_TS = 0.0
         cloud_sync._MENU_PUSHED_ONCE = False
+        cloud_sync._LAST_TRACKER_HASH = None
 
         with override_settings(
             ENABLE_CLOUD_SYNC=True,

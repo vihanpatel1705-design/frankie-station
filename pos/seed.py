@@ -1,3 +1,5 @@
+import uuid
+
 from django.db import transaction
 from django.utils import timezone
 
@@ -41,6 +43,7 @@ def seed_demo_data(force=False):
         base_frankies=25,
         base_bestseller_name='Franki Station Special',
         base_bestseller_qty=13,
+        sync_epoch=uuid.uuid4().hex[:12],
     )
 
     ing_specs = [

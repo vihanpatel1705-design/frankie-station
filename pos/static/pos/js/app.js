@@ -547,7 +547,7 @@
       healthBody.innerHTML = `<div class="capacity-list">${lowItems
         .map(
           (i) => `
-          <div class="kitchen-item" style="background:#fff1f2;border-color:#fecdd3;">
+          <div class="kitchen-item is-alert">
             <div>
               <div class="kitchen-order-id">${escapeHtml(i.name)}</div>
               <div class="kitchen-order-items">${fmtNum(i.current_stock)} ${escapeHtml(i.unit)} remaining (Min: ${fmtNum(i.min_alert)} ${escapeHtml(i.unit)})</div>
@@ -637,10 +637,10 @@
                 </div>
               </div>
             </td>
-            <td style="color:#475569;font-size:13px;">${escapeHtml(v.category)}</td>
+            <td class="td-category">${escapeHtml(v.category)}</td>
             <td class="price-cell">₹${v.selling_price}</td>
             <td>
-              <div><strong>${v.can_make}</strong> <span style="color:#64748b;font-size:12px;">pcs</span></div>
+              <div><strong>${v.can_make}</strong> <span class="td-unit-muted">pcs</span></div>
               <div class="mini-progress"><div class="mini-progress-bar" style="width:${pct.toFixed(0)}%"></div></div>
             </td>
             <td><span class="status-pill ${statusCls}">${statusLbl}</span></td>
@@ -717,12 +717,12 @@
               <div class="item-name-main">${escapeHtml(i.name)}</div>
               <div class="stock-subtext">Value: ₹${i.stock_value} • ${escapeHtml(i.supplier || 'Local Supplier')}</div>
             </td>
-            <td style="color:#475569;font-size:13px;">${escapeHtml(i.category)}</td>
+            <td class="td-category">${escapeHtml(i.category)}</td>
             <td>
               <div class="stock-ratio"><strong>${fmtNum(i.current_stock)}</strong> / ${fmtNum(i.target_stock)} ${escapeHtml(i.unit)}</div>
               <div class="mini-progress" style="width:92px;"><div class="mini-progress-bar" style="width:${pct.toFixed(0)}%"></div></div>
             </td>
-            <td style="color:#64748b;font-size:13px;">${fmtNum(i.min_alert)} ${escapeHtml(i.unit)}</td>
+            <td class="td-muted-cell">${fmtNum(i.min_alert)} ${escapeHtml(i.unit)}</td>
             <td><span class="status-pill ${statusCls}">• ${escapeHtml(i.status)}</span></td>
             <td class="text-right">
               <div class="actions-row">
@@ -853,7 +853,7 @@
               <div class="order-num-bold">#${o.order_number}${o.source === 'Customer App' ? '<span class="online-source-pill">App</span>' : ''}</div>
               <div class="order-meta-sub">${escapeHtml(o.time_label)}<br>${escapeHtml(o.order_type)}${o.customer_display && o.customer_display !== o.order_type ? `<br>${escapeHtml(o.customer_display)}` : ''}</div>
             </td>
-            <td style="font-size:12.5px;color:#1e293b;max-width:210px;">
+            <td class="history-items-cell">
               <div>${escapeHtml(o.items_summary)}</div>
               ${o.customizations_summary ? `<div class="history-custom-sub">${escapeHtml(o.customizations_summary)}</div>` : ''}
             </td>
@@ -1027,14 +1027,14 @@
         return `
           <tr>
             <td>
-              <div style="font-weight:700;color:#0f172a;">${escapeHtml(r.order_date_display || r.order_date)}</div>
+              <div class="report-primary-cell" style="font-weight:700;">${escapeHtml(r.order_date_display || r.order_date)}</div>
               <div class="order-meta-sub">${escapeHtml(r.time_label)}</div>
             </td>
             <td>
               <button type="button" class="report-order-btn js-track-order" data-order="${r.order_number}" data-from="report">#${r.order_number}</button>
             </td>
             <td>
-              <div style="font-weight:600;color:#0f172a;">${escapeHtml(r.customer_name)}</div>
+              <div class="report-primary-cell" style="font-weight:600;">${escapeHtml(r.customer_name)}</div>
               <div class="order-meta-sub">${escapeHtml(r.order_type)}</div>
             </td>
             <td><strong>${escapeHtml(r.frankie_name)}</strong></td>
@@ -1086,7 +1086,7 @@
     const order = state.orders.find((o) => o.order_number === ui.trackedOrderNumber);
     const container = document.getElementById('tracker-content');
     if (!order) {
-      container.innerHTML = `<div class="card panel-card"><p style="color:#64748b;">Order not found.</p></div>`;
+      container.innerHTML = `<div class="card panel-card"><p class="td-muted-cell">Order not found.</p></div>`;
       return;
     }
 
@@ -1268,7 +1268,7 @@
         <div class="receipt-line">
           <span>
             <div>${it.quantity}× ${escapeHtml(it.frankie_name)}</div>
-            ${extra ? `<div style="font-size:11px;color:#c2410c;">${escapeHtml(extra)}</div>` : ''}
+            ${extra ? `<div class="receipt-extra-note">${escapeHtml(extra)}</div>` : ''}
           </span>
           <strong>₹${it.line_total}</strong>
         </div>
@@ -1449,7 +1449,7 @@
                       <div class="item-name-main">${escapeHtml(i.name)}</div>
                       <div class="stock-subtext">${fmtNum(i.current_stock)} / ${fmtNum(i.target_stock)} ${escapeHtml(i.unit)}</div>
                     </td>
-                    <td style="color:#64748b;font-size:13px;">${escapeHtml(i.supplier || 'Local')}</td>
+                    <td class="td-muted-cell">${escapeHtml(i.supplier || 'Local')}</td>
                     <td><strong>${fmtNum(i.shortfall)} ${escapeHtml(i.unit)}</strong></td>
                     <td><strong>₹${i.shortfall_cost}</strong></td>
                     <td class="text-right">
@@ -1773,6 +1773,7 @@
             const data = await apiPost('/api/demo/reset/', {});
             ui.tray = [];
             ui.trackedOrderNumber = null;
+            knownOrderNums.clear();
             state = data.state;
             if (ui.activeTab === 'tracker') {
               switchTab('pos');
@@ -2163,6 +2164,70 @@
     });
   }
 
+  let latestPopupOrderNum = null;
+  function showNewOrderPopup(incomingList) {
+    const newest = incomingList && incomingList[0];
+    if (!newest) return;
+    latestPopupOrderNum = newest.order_number;
+
+    const modal = document.getElementById('modal-new-order-alert');
+    const subEl = document.getElementById('new-order-popup-sub');
+    const bodyEl = document.getElementById('new-order-popup-body');
+    if (!modal || !bodyEl) return;
+
+    const extraCount = incomingList.length > 1 ? ` (+${incomingList.length - 1} more in queue)` : '';
+    if (subEl) {
+      subEl.textContent = `Token #${newest.order_number} added to Kitchen Queue${extraCount}`;
+    }
+
+    const who = newest.customer_display && newest.customer_display !== newest.order_type
+      ? newest.customer_display
+      : 'Customer App';
+    const customBadges = (newest.items || [])
+      .map((it) => {
+        const spice = (it.spice_level || 'Medium').trim() || 'Medium';
+        const note = (it.custom_note || '').trim();
+        if (!note && spice === 'Medium') return '';
+        return `<span class="new-order-custom-chip">${it.quantity}× ${escapeHtml(it.frankie_name)}: ${escapeHtml(note ? `${spice} • ${note}` : spice)}</span>`;
+      })
+      .filter(Boolean)
+      .join('');
+
+    bodyEl.innerHTML = `
+      <div class="new-order-meta-row">
+        <span class="tracker-order-pill">#${newest.order_number}</span>
+        ${newest.source === 'Customer App' ? '<span class="online-source-pill">Customer App</span>' : ''}
+        <span class="new-order-time-txt">${escapeHtml(newest.time_label || '')} • ${escapeHtml(newest.order_type || '')}</span>
+      </div>
+      <div class="new-order-customer-name">${escapeHtml(who)}</div>
+      <div class="new-order-items-box">${escapeHtml(newest.items_summary || '')}</div>
+      ${customBadges ? `<div class="new-order-custom-wrap">${customBadges}</div>` : ''}
+      <div class="new-order-total-row">
+        <span>${escapeHtml(newest.payment_method || 'Cash on Delivery')}</span>
+        <strong>Total: ₹${newest.total}</strong>
+      </div>
+    `;
+
+    const trackBtn = document.getElementById('btn-new-order-track');
+    if (trackBtn) {
+      trackBtn.onclick = () => {
+        closeModal('modal-new-order-alert');
+        if (latestPopupOrderNum) {
+          openOrderTracker(latestPopupOrderNum, 'pos');
+        }
+      };
+    }
+
+    openModal('modal-new-order-alert');
+  }
+
+  const newOrderModalEl = document.getElementById('modal-new-order-alert');
+  if (newOrderModalEl) {
+    newOrderModalEl.addEventListener('click', (e) => {
+      if (e.target === newOrderModalEl) closeModal('modal-new-order-alert');
+    });
+  }
+
   function startLivePosPolling() {
     let pollInFlight = false;
     setInterval(async () => {
@@ -2196,16 +2261,12 @@
         }
 
         if (incomingNew.length > 0) {
-          const newest = incomingNew[0];
           const kCard = document.querySelector('.kitchen-card');
           if (kCard) {
             kCard.classList.add('has-new-online');
             setTimeout(() => kCard.classList.remove('has-new-online'), 4500);
           }
-          const who = newest.customer_display && newest.customer_display !== newest.order_type
-            ? ` (${newest.customer_display})`
-            : '';
-          showToast(`New Customer Order #${newest.order_number}${who} added to Kitchen Queue!`);
+          showNewOrderPopup(incomingNew);
         }
       } catch {
         // Ignore transient offline errors during background poll

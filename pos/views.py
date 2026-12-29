@@ -17,6 +17,8 @@ from .cloud_sync import (
     get_cloud_sync_status,
     push_menu_to_cloud,
     push_order_to_cloud,
+    push_tracker_snapshot_to_cloud,
+    reset_cloud_orders_for_new_epoch,
     sync_with_cloud,
 )
 from .decorators import (
@@ -753,6 +755,7 @@ def api_place_order(request):
     except OrderActionError as exc:
         return JsonResponse({'ok': False, 'error': str(exc)}, status=exc.status_code)
 
+    push_order_to_cloud(order)
     push_menu_to_cloud()
     state = build_state_payload(user=request.user)
     placed_order = next((o for o in state['orders'] if o['order_number'] == order.order_number), None)
@@ -1144,7 +1147,9 @@ def api_restock_all_below_target(request):
 @pos_admin_required
 def api_reset_demo(request):
     seed_demo_data(force=True)
+    reset_cloud_orders_for_new_epoch()
     push_menu_to_cloud()
+    push_tracker_snapshot_to_cloud(force=True)
     return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
 
 
@@ -1237,6 +1242,7 @@ def customer_api_place_order(request):
     except OrderActionError as exc:
         return _cors_json({'ok': False, 'code': exc.code, 'error': str(exc)}, status=exc.status_code)
 
+    push_order_to_cloud(order)
     push_menu_to_cloud()
     return _cors_json({
         'ok': True,

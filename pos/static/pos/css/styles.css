@@ -4098,3 +4098,226 @@ html[data-theme='dark'] .receipt-items-box {
   border-top-color: var(--border-color);
   border-bottom-color: var(--border-color);
 }
+
+/* Dark/Thematic Table Cells & Alert Cards */
+.history-items-cell {
+  font-size: 12.5px;
+  color: var(--text-main);
+  max-width: 210px;
+}
+
+.report-primary-cell {
+  color: var(--text-main);
+}
+
+.td-category {
+  color: var(--text-body);
+  font-size: 13px;
+}
+
+.td-unit-muted {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.td-muted-cell {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.receipt-extra-note {
+  font-size: 11px;
+  color: var(--orange-hover);
+}
+
+.kitchen-item.is-alert {
+  background: #fff1f2;
+  border-color: #fecdd3;
+}
+
+html[data-theme='dark'] .kitchen-item.is-alert {
+  background: #3b1721;
+  border-color: #7f1d32;
+}
+
+html[data-theme='dark'] .can-make-pill,
+html[data-theme='dark'] .status-available,
+html[data-theme='dark'] .pill-mint,
+html[data-theme='dark'] .btn-stock-add,
+html[data-theme='dark'] .status-completed,
+html[data-theme='dark'] .well-stocked-box {
+  background: #0d2b22;
+  border-color: #065f46;
+  color: #6ee7b7;
+}
+
+html[data-theme='dark'] .btn-stock-add:hover {
+  background: #133b2f;
+}
+
+html[data-theme='dark'] .well-stocked-title {
+  color: #a7f3d0;
+}
+
+html[data-theme='dark'] .well-stocked-sub {
+  color: #6ee7b7;
+}
+
+html[data-theme='dark'] .icon-mint {
+  background: #0d2b22;
+  color: #34d399;
+}
+
+html[data-theme='dark'] .icon-peach {
+  background: #3b1e10;
+  color: #fb923c;
+}
+
+html[data-theme='dark'] .icon-amber,
+html[data-theme='dark'] .badge-circle-amber {
+  background: #36250f;
+  color: #fbbf24;
+}
+
+html[data-theme='dark'] .link-action-crimson {
+  color: #fb7185;
+}
+
+html[data-theme='dark'] .auth-alert.alert-success {
+  color: #a7f3d0;
+}
+
+html[data-theme='dark'] .auth-alert.alert-info {
+  background: #172554;
+  border-color: #1e40af;
+  color: #bfdbfe;
+}
+
+/* ==================== CENTERED NEW ORDER PLACED POPUP ==================== */
+.new-order-popup-box {
+  max-width: 400px;
+  border: 1px solid var(--emerald-border);
+  box-shadow: 0 24px 56px rgba(15, 23, 42, 0.34);
+}
+
+.new-order-popup-head {
+  padding: 15px 18px 13px;
+  border-bottom: 1px solid var(--border-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--emerald-bg);
+}
+
+.new-order-popup-badge-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.new-order-check-dot {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #10b981;
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.new-order-popup-title {
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.new-order-popup-sub {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--emerald);
+}
+
+.new-order-popup-body {
+  padding: 16px 18px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.new-order-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.new-order-time-txt {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.new-order-customer-name {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.new-order-items-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+  line-height: 1.45;
+}
+
+.new-order-custom-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.new-order-custom-chip {
+  display: inline-flex;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--orange-soft);
+  border: 1px solid var(--orange-border);
+  color: var(--orange-hover);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.new-order-total-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.new-order-total-row strong {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--orange);
+}
+
+.new-order-popup-footer {
+  padding: 0 18px 16px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.new-order-popup-footer button {
+  justify-content: center;
+}
