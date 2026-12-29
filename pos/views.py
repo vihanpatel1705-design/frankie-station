@@ -291,7 +291,7 @@ def build_state_payload(user=None, sync_cloud=False):
         'varieties': varieties_data,
         'orders': orders_data,
         'logs': logs_data,
-        'top_selling': top_selling[:5],
+        'top_selling': top_selling[:3],
         'tracker_steps': Order.TRACKER_STEPS,
         'cloud_sync': cloud_status,
         'stats': {

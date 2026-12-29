@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20261229b" />
+  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20261229c" />
 </head>
 <body class="{% if not is_admin %}role-cashier{% endif %}">
   <div class="app-shell">
@@ -323,7 +323,7 @@
                   <span class="top-selling-fire" aria-hidden="true">🔥</span>
                   <div>
                     <div class="top-selling-title">Top Selling Frankies</div>
-                    <div class="top-selling-sub">Based on completed &amp; live orders</div>
+                    <div class="top-selling-sub">Top 3 • Tap to jump to item</div>
                   </div>
                 </div>
                 <span class="top-selling-live-pill">Live %</span>
@@ -1174,6 +1174,6 @@
   {{ initial_tracker_order|json_script:"initial-tracker-order" }}
   {{ firebase_web_config|json_script:"firebase-web-config" }}
   <script type="module" src="{% static 'pos/js/firebase_auth.js' %}"></script>
-  <script src="{% static 'pos/js/app.js' %}?v=20261229b"></script>
+  <script src="{% static 'pos/js/app.js' %}?v=20261229c"></script>
 </body>
 </html>

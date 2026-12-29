@@ -394,11 +394,12 @@ class FirebaseAuthAndRoleTests(TestCase):
         self.assertContains(home_res, 'data-theme-opt="beige"')
         self.assertEqual(cashier_client.get('/orders/113/track/').status_code, 200)
 
-        # State payload includes Top Selling ranking percentages summing nicely
+        # State payload includes Top 3 Selling ranking percentages summing nicely
         state_json = cashier_client.get('/api/state/').json()['state']
         self.assertIn('top_selling', state_json)
-        self.assertGreaterEqual(len(state_json['top_selling']), 3)
+        self.assertEqual(len(state_json['top_selling']), 3)
         self.assertGreater(state_json['top_selling'][0]['percent'], 0)
+        self.assertTrue(all(item.get('id') and item.get('name') for item in state_json['top_selling']))
 
         # Cashier can read state, place, track, and mark orders ready
         self.assertEqual(cashier_client.get('/api/state/').status_code, 200)

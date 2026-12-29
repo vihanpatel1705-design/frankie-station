@@ -25,6 +25,7 @@
     posSearch: '',
     posCat: 'All',
     posPage: 1,
+    highlightedVarietyId: null,
     orderType: 'Takeaway / Parcel',
     tray: [], // [{ variety_id, quantity }]
     varSearch: '',
@@ -45,6 +46,7 @@
     confirmCallback: null,
     theme: loadPosTheme(),
   };
+  let highlightRowTimer = null;
   let reportSearchTimer = null;
 
   function getCookie(name) {
@@ -430,7 +432,7 @@
           const capClass = v.can_make <= 0 ? 'out' : v.can_make <= 5 ? 'low' : '';
           const capLabel = v.can_make <= 0 ? '• Out of Stock' : `• Can make: ${v.can_make}`;
           return `
-            <tr>
+            <tr data-id="${v.id}" class="${ui.highlightedVarietyId === v.id ? 'is-highlighted-row' : ''}">
               <td>
                 <div class="item-name-main">${escapeHtml(v.name)}</div>
                 <div class="item-ingredients-sub">${escapeHtml(v.ingredients_summary || 'No ingredients mapped')}</div>
@@ -569,7 +571,7 @@
   function renderTopSelling() {
     const listEl = document.getElementById('pos-top-selling-list');
     if (!listEl) return;
-    const top = (state && state.top_selling) || [];
+    const top = ((state && state.top_selling) || []).slice(0, 3);
     if (!top.length) {
       listEl.innerHTML = `<div class="top-selling-empty">Top selling breakdown will appear once orders are placed.</div>`;
       return;
@@ -579,24 +581,75 @@
         const pct = Math.max(1, Math.min(100, Number(item.percent || 0)));
         const rank = idx + 1;
         return `
-          <div class="top-selling-row">
-            <div class="top-selling-row-top">
-              <div class="top-selling-name-wrap">
-                <span class="top-selling-rank rank-${rank <= 3 ? rank : 'other'}">#${rank}</span>
-                <div class="top-selling-text">
-                  <div class="top-selling-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</div>
-                  <div class="top-selling-sold">${item.sold_qty} sold${item.selling_price ? ` • ₹${item.selling_price}` : ''}</div>
-                </div>
-              </div>
+          <button
+            type="button"
+            class="top-selling-row js-jump-top-selling"
+            data-id="${item.id || ''}"
+            data-name="${escapeHtml(item.name)}"
+            title="Go to ${escapeHtml(item.name)}"
+          >
+            <div class="top-selling-row-head">
+              <span class="top-selling-rank rank-${rank <= 3 ? rank : 'other'}">#${rank}</span>
+              <div class="top-selling-name">${escapeHtml(item.name)}</div>
+            </div>
+            <div class="top-selling-row-meta">
+              <span class="top-selling-sold">${item.sold_qty} sold${item.selling_price ? ` • ₹${item.selling_price}` : ''}</span>
               <span class="top-selling-pct-pill">${pct}% Top Selling</span>
             </div>
             <div class="top-selling-bar-track">
               <div class="top-selling-bar-fill rank-${rank <= 3 ? rank : 'other'}" style="width:${pct}%"></div>
             </div>
-          </div>
+          </button>
         `;
       })
       .join('');
+  }
+
+  function jumpToPosFrankie(varietyId, varietyName) {
+    if (!state || !Array.isArray(state.varieties)) return;
+    const numId = Number(varietyId);
+    let targetIdx = numId ? state.varieties.findIndex((v) => v.id === numId) : -1;
+    if (targetIdx < 0 && varietyName) {
+      const norm = String(varietyName).trim().toLowerCase();
+      targetIdx = state.varieties.findIndex(
+        (v) => String(v.name || '').trim().toLowerCase() === norm
+      );
+    }
+    if (targetIdx < 0) {
+      showToast(`${varietyName || 'Frankie'} is not currently in the active menu`, true);
+      return;
+    }
+
+    const target = state.varieties[targetIdx];
+    ui.posCat = 'All';
+    ui.posSearch = '';
+    const posSearchEl = document.getElementById('pos-search');
+    if (posSearchEl) posSearchEl.value = '';
+    const posSearchDd = document.getElementById('pos-search-dropdown');
+    if (posSearchDd) posSearchDd.classList.add('hidden');
+    document.querySelectorAll('#pos-category-pills .filter-pill').forEach((p) => {
+      p.classList.toggle('active', p.dataset.cat === 'All');
+    });
+
+    ui.posPage = Math.floor(targetIdx / POS_PAGE_SIZE) + 1;
+    ui.highlightedVarietyId = target.id;
+    if (highlightRowTimer) clearTimeout(highlightRowTimer);
+
+    if (ui.activeTab !== 'pos') {
+      switchTab('pos');
+    } else {
+      renderPosView();
+    }
+
+    const rowEl = document.querySelector(`#pos-menu-tbody tr[data-id="${target.id}"]`);
+    if (rowEl) {
+      rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    highlightRowTimer = setTimeout(() => {
+      ui.highlightedVarietyId = null;
+      const stale = document.querySelector('#pos-menu-tbody tr.is-highlighted-row');
+      if (stale) stale.classList.remove('is-highlighted-row');
+    }, 2400);
   }
 
   function renderTray() {
@@ -1722,6 +1775,15 @@
         if (!btn || btn.disabled) return;
         ui.posPage = Number(btn.dataset.page || 1);
         renderPosView();
+      });
+    }
+
+    const topSellingList = document.getElementById('pos-top-selling-list');
+    if (topSellingList) {
+      topSellingList.addEventListener('click', (e) => {
+        const itemBtn = e.target.closest('.js-jump-top-selling');
+        if (!itemBtn) return;
+        jumpToPosFrankie(itemBtn.dataset.id, itemBtn.dataset.name);
       });
     }
 
