@@ -251,6 +251,8 @@ class FirebaseAuthAndRoleTests(TestCase):
             ('get', '/api/state/', None),
             ('get', '/api/reports/sales/', None),
             ('get', '/api/reports/sales/export/', None),
+            ('get', '/api/payments/', None),
+            ('get', '/api/payments/export/', None),
             ('post', '/api/orders/place/', {'items': []}),
             ('post', '/api/orders/113/ready/', {}),
             ('post', '/api/orders/113/tracker/', {'tracker_step': 2}),
@@ -1056,3 +1058,113 @@ class CustomerPosIntegrationTests(TestCase):
         self.assertEqual(matching['items'][0]['spice_level'], 'Extra Spicy')
         self.assertEqual(matching['items'][0]['custom_note'], 'No Onion, Extra Crispy')
         self.assertIn('No Onion, Extra Crispy', matching['customizations_summary'])
+
+
+class PaymentsReportTests(TestCase):
+    def setUp(self):
+        seed_demo_data(force=True)
+        self.admin_client, self.admin_user = _create_staff_client(
+            uid='pay-admin-uid',
+            email='payadmin@frankiestation.com',
+            full_name='Vihan Patel',
+            role=StaffProfile.ROLE_ADMIN,
+        )
+        self.cashier_client, self.cashier_user = _create_staff_client(
+            uid='pay-cashier-uid',
+            email='paycashier@frankiestation.com',
+            full_name='Riya Sharma',
+            role=StaffProfile.ROLE_CASHIER,
+        )
+
+    def test_payments_accessible_for_both_admin_and_cashier_with_all_methods(self):
+        for cl, role_name in ((self.admin_client, 'admin'), (self.cashier_client, 'cashier')):
+            page_res = cl.get('/')
+            self.assertEqual(page_res.status_code, 200, f'Index failed for {role_name}')
+            self.assertContains(page_res, 'data-tab="payments"')
+            self.assertContains(page_res, 'id="view-payments"')
+            self.assertContains(page_res, 'id="tray-payment-pills"')
+
+        cvf = FrankieVariety.objects.get(name='Classic Veg Aloo Frankie')
+        spf = FrankieVariety.objects.get(name='Schezwan Paneer Frankie')
+
+        # 1) Counter POS Card order
+        res_card = self.cashier_client.post(
+            '/api/orders/place/',
+            data=json.dumps({
+                'items': [{'variety_id': spf.id, 'quantity': 1}],
+                'order_type': 'Takeaway / Parcel',
+                'customer_note': 'Aarav Card',
+                'payment_method': 'Card (RuPay Card)',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(res_card.status_code, 200)
+        card_total = res_card.json()['order']['total']
+
+        # 2) App Online UPI order
+        res_online = self.admin_client.post(
+            '/api/orders/place/',
+            data=json.dumps({
+                'items': [{'variety_id': cvf.id, 'quantity': 2}],
+                'order_type': 'Takeaway / Parcel',
+                'customer_note': 'Meera GPay',
+                'payment_method': 'UPI (Google Pay)',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(res_online.status_code, 200)
+        online_total = res_online.json()['order']['total']
+
+        # 3) Cash on Delivery order
+        res_cod = self.cashier_client.post(
+            '/api/orders/place/',
+            data=json.dumps({
+                'items': [{'variety_id': cvf.id, 'quantity': 1}],
+                'order_type': 'Dine-In / Stall',
+                'customer_note': 'Kabir COD',
+                'payment_method': 'Cash on Delivery',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(res_cod.status_code, 200)
+        cod_total = res_cod.json()['order']['total']
+
+        # Cashier & Admin both get identical live Payments breakdown & method filters
+        p_all = self.cashier_client.get('/api/payments/?period=today').json()['payments']
+        self.assertGreaterEqual(p_all['summary']['card_amount'], card_total)
+        self.assertGreaterEqual(p_all['summary']['online_amount'], online_total)
+        self.assertGreaterEqual(p_all['summary']['cod_amount'], cod_total)
+        self.assertEqual(
+            p_all['summary']['total_collected'],
+            p_all['summary']['online_amount'] + p_all['summary']['cod_amount'] + p_all['summary']['card_amount'],
+        )
+
+        # Card filter returns Aarav Card & excludes Meera GPay / Kabir COD
+        p_card = self.admin_client.get('/api/payments/?period=today&method=card').json()['payments']
+        card_names = [r['customer_name'] for r in p_card['rows']]
+        self.assertIn('Aarav Card', card_names)
+        self.assertNotIn('Meera GPay', card_names)
+        self.assertNotIn('Kabir COD', card_names)
+
+        # Online filter returns Meera GPay
+        p_online = self.cashier_client.get('/api/payments/?period=today&method=online').json()['payments']
+        online_names = [r['customer_name'] for r in p_online['rows']]
+        self.assertIn('Meera GPay', online_names)
+        self.assertNotIn('Aarav Card', online_names)
+
+        # Search by customer name + method filter
+        p_cod_search = self.cashier_client.get('/api/payments/?period=today&method=cod&q=Kabir').json()['payments']
+        self.assertEqual([r['customer_name'] for r in p_cod_search['rows']], ['Kabir COD'])
+
+        # Excel export succeeds for Cashier and Admin and returns valid OOXML zip
+        import io
+        import zipfile
+        xlsx_res = self.cashier_client.get('/api/payments/export/?period=all')
+        self.assertEqual(xlsx_res.status_code, 200)
+        self.assertIn('spreadsheetml', xlsx_res['Content-Type'])
+        with zipfile.ZipFile(io.BytesIO(xlsx_res.content), 'r') as zf:
+            self.assertIn('xl/worksheets/sheet1.xml', zf.namelist())
+            xml_txt = zf.read('xl/worksheets/sheet1.xml').decode('utf-8')
+            self.assertIn('Aarav Card', xml_txt)
+            self.assertIn('Meera GPay', xml_txt)
+            self.assertIn('Kabir COD', xml_txt)

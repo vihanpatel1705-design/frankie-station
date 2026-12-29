@@ -6,12 +6,14 @@
   const tabDataRaw = document.getElementById('initial-tab-data');
   const trackedRaw = document.getElementById('initial-tracked-data');
   const userDataRaw = document.getElementById('initial-user-data');
+  const paymentCfgRaw = document.getElementById('payment-config');
 
   let menuState = menuDataRaw ? JSON.parse(menuDataRaw.textContent) : { items: [] };
   let myOrders = ordersDataRaw ? JSON.parse(ordersDataRaw.textContent) : [];
   let activeTab = tabDataRaw ? JSON.parse(tabDataRaw.textContent) : 'menu';
   let trackedOrder = trackedRaw ? JSON.parse(trackedRaw.textContent) : null;
   let currentUser = userDataRaw ? JSON.parse(userDataRaw.textContent) : null;
+  const paymentConfig = paymentCfgRaw ? JSON.parse(paymentCfgRaw.textContent) : {};
 
   const AUTH_SCOPED_USER = (() => {
     for (const k of ['fs_netlify_auth_user_v1', 'fs_apk_auth_user_v1']) {
@@ -362,47 +364,349 @@
     }
   }
 
-  /* ==================== PROFILE PREFERENCES ==================== */
-  let selectedPaymentValue = normalizePaymentMethod(ui.profile.defaultPayment || PAYMENT_METHODS[0]);
+  /* ==================== PROFILE PREFERENCES & CHECKOUT PAYMENT ==================== */
+  const payCheckoutState = {
+    step: 'main', // 'main' | 'online' | 'upi' | 'gateway'
+    onlineApp: 'gpay',
+    gwMode: 'cards', // 'cards' | 'razorpay'
+    cardType: 'Credit / Debit Card',
+    awaitingNativeUpi: false,
+    awaitingNativeMethod: 'UPI (Google Pay)',
+    submitting: false,
+    pendingOrderPayload: null,
+  };
 
-  function setCheckoutPaymentSelection(rawVal) {
-    const clean = normalizePaymentMethod(rawVal);
-    selectedPaymentValue = clean;
+  const ONLINE_APP_META = {
+    gpay: { label: 'Google Pay UPI', shortName: 'Google Pay', methodLabel: 'UPI (Google Pay)', schemePrefix: 'tez://upi/pay', androidPkg: 'com.google.android.apps.nbu.paisa.user', badge: 'G', badgeCls: 'is-gpay' },
+    paytm: { label: 'Paytm UPI', shortName: 'Paytm', methodLabel: 'UPI (Paytm)', schemePrefix: 'paytmmp://pay', androidPkg: 'net.one97.paytm', badge: 'P', badgeCls: 'is-paytm' },
+    phonepe: { label: 'PhonePe UPI', shortName: 'PhonePe', methodLabel: 'UPI (PhonePe)', schemePrefix: 'phonepe://pay', androidPkg: 'com.phonepe.app', badge: 'पे', badgeCls: 'is-phonepe' },
+    razorpay: { label: 'Razorpay', shortName: 'Razorpay', methodLabel: 'Razorpay (Online)', badge: 'R', androidPkg: '', badgeCls: 'is-rzp' },
+    other: { label: 'Other UPI Apps', shortName: 'UPI App', methodLabel: 'UPI (Other App)', schemePrefix: 'upi://pay', androidPkg: '', badge: '₹', badgeCls: 'is-other' },
+  };
 
-    const inputEl = document.getElementById('cust-payment');
-    const pillEl = document.getElementById('payment-selected-pill');
-    const upiPanel = document.getElementById('upi-sub-panel');
-    const cardPanel = document.getElementById('card-sub-panel');
+  function getCheckoutBtnLabel() {
+    const totals = getCheckoutCartTotals();
+    return totals.count > 0 ? `Place Order • ₹${totals.total} →` : 'Place Order →';
+  }
 
-    let mode = 'Cash on Delivery';
-    let upiApp = 'GPay';
-    let cardType = 'Credit / Debit Card';
+  function getCheckoutCartTotals() {
+    let subtotal = 0;
+    let count = 0;
+    const itemsMap = new Map((menuState.items || []).map((i) => [i.id, i]));
+    (ui.cart || []).forEach((ci) => {
+      const m = itemsMap.get(Number(ci.menu_item_id ?? ci.item_id ?? ci.id));
+      if (!m) return;
+      subtotal += Number(m.selling_price || 0) * Number(ci.quantity || 0);
+      count += Number(ci.quantity || 0);
+    });
+    const gst = Math.round(subtotal * 0.05);
+    return { subtotal, gst, total: subtotal + gst, count };
+  }
 
-    if (clean.startsWith('UPI')) {
-      mode = 'UPI';
-      const m = clean.match(/\(([^)]+)\)/);
-      if (m && m[1]) upiApp = m[1].trim();
-    } else if (clean.startsWith('Card')) {
-      mode = 'Card';
-      const m = clean.match(/\(([^)]+)\)/);
-      if (m && m[1]) cardType = m[1].trim();
+  let razorpayLoadPromise = null;
+  function loadRazorpayCheckoutSdk() {
+    if (window.Razorpay) return Promise.resolve(true);
+    if (razorpayLoadPromise) return razorpayLoadPromise;
+    razorpayLoadPromise = new Promise((resolve) => {
+      const s = document.createElement('script');
+      s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      s.async = true;
+      s.onload = () => resolve(Boolean(window.Razorpay));
+      s.onerror = () => resolve(false);
+      document.head.appendChild(s);
+    });
+    return razorpayLoadPromise;
+  }
+
+  function isPlaceholderUpiId(upi) {
+    const v = String(upi || '').trim().toLowerCase();
+    if (!v || !v.includes('@')) return true;
+    return /^(apna-|your-|yourshop|yourbusiness|yourmerchant|the-real-|demo-|example|sample|test-shop)/.test(v);
+  }
+
+  function buildUpiParams(totalAmt, tokenNum, orderNote, appKey = 'gpay') {
+    const rawShopId = String(paymentConfig.shopUpiId || '').trim();
+    const shopId = isPlaceholderUpiId(rawShopId) ? '' : rawShopId;
+    const shopName = String(paymentConfig.shopUpiName || 'Frankie Station').trim() || 'Frankie Station';
+    const meta = ONLINE_APP_META[appKey] || ONLINE_APP_META.gpay;
+    const amountStr = Number(totalAmt || 0).toFixed(2);
+    const noteStr = (orderNote || `Frankie Station Token ${tokenNum || ''}`).trim();
+    if (!shopId) {
+      return {
+        shopId: '',
+        shopName,
+        amountStr,
+        query: '',
+        standardUpiUri: '',
+        androidIntentUri: '',
+        mobileLaunchUri: '',
+        hasRealUpi: false,
+      };
+    }
+    // Use percent-encoding (%20 for spaces, never '+') per NPCI UPI Deep-Link Spec so GPay/Paytm show clean shop names
+    const params = [
+      ['pa', shopId],
+      ['pn', shopName],
+      ['tn', noteStr],
+      ['am', amountStr],
+      ['cu', 'INR'],
+    ];
+    const query = params.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+    const standardUpiUri = `upi://pay?${query}`;
+    const androidIntentUri = meta.androidPkg
+      ? `intent://pay?${query}#Intent;scheme=upi;package=${meta.androidPkg};end`
+      : `intent://pay?${query}#Intent;scheme=upi;end`;
+    const isAndroidUa = /Android/i.test(navigator.userAgent || '');
+    const mobileLaunchUri = isAndroidUa
+      ? androidIntentUri
+      : `${meta.schemePrefix || 'upi://pay'}?${query}`;
+    return {
+      shopId,
+      shopName,
+      amountStr,
+      query,
+      standardUpiUri,
+      androidIntentUri,
+      mobileLaunchUri,
+      hasRealUpi: true,
+    };
+  }
+
+  function setPaymentModalStep(step) {
+    payCheckoutState.step = step;
+    const titleEl = document.getElementById('checkout-pay-title');
+    const backBtn = document.getElementById('btn-pay-modal-back');
+    const panels = {
+      main: document.getElementById('pay-step-main'),
+      online: document.getElementById('pay-step-online'),
+      upi: document.getElementById('pay-step-upi-process'),
+      gateway: document.getElementById('pay-step-gateway'),
+    };
+    Object.keys(panels).forEach((k) => {
+      if (panels[k]) panels[k].classList.toggle('hidden', k !== step);
+    });
+    if (backBtn) backBtn.classList.toggle('hidden', step === 'main');
+    if (titleEl) {
+      if (step === 'online') titleEl.textContent = 'Online Payments';
+      else if (step === 'upi') {
+        const meta = ONLINE_APP_META[payCheckoutState.onlineApp] || ONLINE_APP_META.gpay;
+        titleEl.textContent = `Pay via ${meta.shortName || meta.label}`;
+      } else if (step === 'gateway') {
+        titleEl.textContent = payCheckoutState.gwMode === 'razorpay' ? 'Razorpay Checkout' : 'Card Payment Process';
+      } else {
+        titleEl.textContent = 'Choose Payment Method';
+      }
+    }
+  }
+
+  function renderUpiProcessStep(appKey, options = {}) {
+    const autoTriggerApp = Boolean(options.autoTriggerApp);
+    payCheckoutState.onlineApp = ONLINE_APP_META[appKey] ? appKey : 'gpay';
+    const meta = ONLINE_APP_META[payCheckoutState.onlineApp];
+    const appShort = meta.shortName || meta.label;
+    const totals = getCheckoutCartTotals();
+    const nextToken = menuState.next_order_number || 114;
+    const upiData = buildUpiParams(totals.total, nextToken, '', payCheckoutState.onlineApp);
+
+    const pillEl = document.getElementById('pay-upi-selected-app-pill');
+    const modeTagEl = document.getElementById('pay-upi-mode-tag');
+    const badgeEl = document.getElementById('pay-upi-direct-badge');
+    const statusEl = document.getElementById('pay-upi-intent-status');
+    const amtEl = document.getElementById('pay-upi-qr-amt');
+    const payeeEl = document.getElementById('pay-upi-qr-payee');
+    const idRowEl = document.getElementById('pay-upi-id-row');
+    const idCodeEl = document.getElementById('pay-upi-id-code');
+    const demoNoteEl = document.getElementById('pay-upi-demo-note');
+    const openAppEl = document.getElementById('btn-pay-upi-open-app');
+    const confirmBtnEl = document.getElementById('btn-pay-upi-confirm');
+
+    const hasNativeBridge = Boolean(
+      window.FrankieAndroidBridge &&
+      typeof window.FrankieAndroidBridge.launchUpiPayment === 'function'
+    );
+    const isAndroidWeb = /Android/i.test(navigator.userAgent || '') && !hasNativeBridge;
+    const isMobileWeb = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') && !hasNativeBridge;
+
+    if (pillEl) pillEl.textContent = meta.label || appShort;
+    if (badgeEl) {
+      badgeEl.textContent = meta.badge || '₹';
+      badgeEl.className = `pay-upi-direct-badge ${meta.badgeCls || 'is-other'}`;
+    }
+    if (modeTagEl) {
+      modeTagEl.textContent = upiData.hasRealUpi ? 'Direct UPI Intent' : 'Setup Needed';
+      modeTagEl.classList.toggle('is-demo', !upiData.hasRealUpi);
+    }
+    if (amtEl) amtEl.textContent = `Pay ₹${totals.total}`;
+    if (payeeEl) payeeEl.textContent = `To ${upiData.shopName} • Token #${nextToken}`;
+
+    if (statusEl) {
+      if (!upiData.hasRealUpi) {
+        statusEl.textContent = `Merchant UPI ID is not configured yet — add SHOP_UPI_ID in .env so ${appShort} can open directly on your phone.`;
+      } else if (hasNativeBridge || isMobileWeb) {
+        statusEl.textContent = `Opening ${appShort} directly on your phone to enter your UPI PIN.`;
+      } else {
+        statusEl.textContent = `Direct ${appShort} app launch runs on your Android phone (Chrome mobile or APK). Open this link on your phone to pay directly.`;
+      }
     }
 
-    if (inputEl) inputEl.value = clean;
-    if (pillEl) pillEl.textContent = clean;
+    if (idRowEl && idCodeEl) {
+      idRowEl.classList.toggle('hidden', !upiData.hasRealUpi);
+      idCodeEl.textContent = upiData.shopId;
+    }
+    if (demoNoteEl) {
+      if (!upiData.hasRealUpi) {
+        demoNoteEl.classList.remove('hidden');
+        demoNoteEl.innerHTML =
+          `<strong>Direct Phone UPI Setup Needed:</strong> Add your real merchant <code>SHOP_UPI_ID</code> in <code>.env</code> (e.g. <code>yourbusiness@okhdfcbank</code>) and deploy, so clicking <strong>${appShort}</strong> opens your UPI PIN screen directly on your phone (no QR code needed). You can still test the order flow below.`;
+      } else if (!hasNativeBridge && !isMobileWeb) {
+        demoNoteEl.classList.remove('hidden');
+        demoNoteEl.innerHTML =
+          `<strong>On Laptop Browser:</strong> Apps like <strong>${appShort}</strong> can only open natively on your mobile phone. Open <strong>https://frankie-station-dc4a1.web.app</strong> or the Android APK on your phone to jump straight into <strong>${appShort}</strong>.`;
+      } else {
+        demoNoteEl.classList.add('hidden');
+      }
+    }
 
-    document.querySelectorAll('.payment-mode-btn[data-pay-mode]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.payMode === mode);
-    });
-    if (upiPanel) upiPanel.classList.toggle('hidden', mode !== 'UPI');
-    if (cardPanel) cardPanel.classList.toggle('hidden', mode !== 'Card');
+    if (openAppEl) {
+      const showOpenLink = upiData.hasRealUpi && (hasNativeBridge || isMobileWeb);
+      openAppEl.classList.toggle('hidden', !showOpenLink);
+      openAppEl.href = upiData.mobileLaunchUri || '#';
+      openAppEl.textContent = `Open ${appShort} on Phone →`;
+    }
+    if (confirmBtnEl) {
+      confirmBtnEl.textContent = upiData.hasRealUpi
+        ? `I've Paid ₹${totals.total} — Confirm & Get Token →`
+        : `Test Order via ${appShort} (Demo) →`;
+    }
 
-    document.querySelectorAll('.payment-sub-pill[data-upi-app]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.upiApp === upiApp);
+    // Populate modal summary strip cleanly even if entered directly via Place Order
+    const ctx = payCheckoutState.pendingOrderPayload || {};
+    const kickerEl = document.getElementById('pay-sum-kicker');
+    const custEl = document.getElementById('pay-sum-customer');
+    const totalEl = document.getElementById('pay-sum-total');
+    if (kickerEl) kickerEl.textContent = `Token #${nextToken} • ${ui.orderType} • ${totals.count} roll${totals.count === 1 ? '' : 's'}`;
+    if (custEl && ctx.custName) custEl.textContent = ctx.phone ? `${ctx.custName} • ${ctx.phone}` : ctx.custName;
+    if (totalEl) totalEl.textContent = `₹${totals.total}`;
+
+    // If inside Android APK with live SHOP_UPI_ID: directly launch native UPIIntent (auto-returns via onNativeUpiResult)
+    if (autoTriggerApp && upiData.hasRealUpi && hasNativeBridge) {
+      payCheckoutState.awaitingNativeUpi = true;
+      payCheckoutState.awaitingNativeMethod = meta.methodLabel;
+      closeModal('modal-checkout-payment');
+      const placeBtn = document.getElementById('btn-place-order');
+      const ctaEl = document.getElementById('btn-checkout-cta');
+      if (placeBtn) placeBtn.disabled = true;
+      if (ctaEl) ctaEl.textContent = `Opening ${appShort}...`;
+      try {
+        window.FrankieAndroidBridge.launchUpiPayment(payCheckoutState.onlineApp, upiData.standardUpiUri);
+        return;
+      } catch {
+        payCheckoutState.awaitingNativeUpi = false;
+        if (placeBtn) placeBtn.disabled = false;
+        if (ctaEl) ctaEl.textContent = getCheckoutBtnLabel();
+      }
+    }
+
+    setPaymentModalStep('upi');
+    openModal('modal-checkout-payment');
+
+    // On Android / iOS mobile browsers with live SHOP_UPI_ID, immediately trigger the native UPIIntent deep-link
+    if (autoTriggerApp && upiData.hasRealUpi && isMobileWeb && upiData.mobileLaunchUri) {
+      try {
+        if (isAndroidWeb) {
+          window.location.href = upiData.mobileLaunchUri;
+        } else {
+          const a = document.createElement('a');
+          a.href = upiData.mobileLaunchUri;
+          a.style.display = 'none';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        }
+      } catch {
+        // Manual "Open App on Phone" link remains ready inside the modal
+      }
+    }
+  }
+
+  function renderGatewayStep(gwMode) {
+    payCheckoutState.gwMode = gwMode === 'razorpay' ? 'razorpay' : 'cards';
+    const totals = getCheckoutCartTotals();
+    const shopName = String(paymentConfig.shopUpiName || 'Frankie Station').trim() || 'Frankie Station';
+    const hasRzp = Boolean(String(paymentConfig.razorpayKeyId || '').trim());
+
+    const gwTitle = document.getElementById('pay-gw-title');
+    const gwSub = document.getElementById('pay-gw-sub');
+    const netSection = document.getElementById('pay-card-network-section');
+    const gwProvider = document.getElementById('pay-gw-provider');
+    const gwMethodLbl = document.getElementById('pay-gw-method-label');
+    const gwAmt = document.getElementById('pay-gw-amt');
+    const demoNote = document.getElementById('pay-gw-demo-note');
+    const submitBtn = document.getElementById('btn-pay-gw-submit');
+
+    const isCards = payCheckoutState.gwMode === 'cards';
+    if (gwTitle) gwTitle.textContent = isCards ? 'Card Payment Process' : 'Razorpay Online Checkout';
+    if (gwSub) {
+      gwSub.textContent = isCards
+        ? `Secured by Razorpay • Credit & Debit Cards (Visa, Mastercard, RuPay) • ${shopName}`
+        : `Secured by Razorpay • UPI, Wallets, Cards & NetBanking • ${shopName}`;
+    }
+    if (netSection) netSection.classList.toggle('hidden', !isCards);
+    if (gwProvider) gwProvider.textContent = hasRzp ? 'Razorpay Live/Test' : 'Razorpay (Preview Mode)';
+    if (gwMethodLbl) {
+      gwMethodLbl.textContent = isCards ? payCheckoutState.cardType : 'Razorpay Checkout (All Online Options)';
+    }
+    if (gwAmt) gwAmt.textContent = `₹${totals.total}`;
+    if (demoNote) demoNote.classList.toggle('hidden', hasRzp);
+
+    document.querySelectorAll('#pay-card-type-grid .pay-card-pill').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.cardType === payCheckoutState.cardType);
     });
-    document.querySelectorAll('.payment-sub-pill[data-card-type]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.cardType === cardType);
-    });
+
+    if (submitBtn) {
+      if (hasRzp) {
+        submitBtn.textContent = isCards
+          ? `Pay ₹${totals.total} Securely via Card →`
+          : `Open Razorpay Checkout (₹${totals.total}) →`;
+      } else {
+        submitBtn.textContent = isCards
+          ? `Pay ₹${totals.total} via Card (Demo) →`
+          : `Pay ₹${totals.total} via Razorpay (Demo) →`;
+      }
+    }
+
+    setPaymentModalStep('gateway');
+  }
+
+  function openCheckoutPaymentModal() {
+    if (!ui.cart.length) return;
+    const custName = document.getElementById('cust-name').value.trim();
+    if (!custName) {
+      showToast('Please enter your name for your order token!', true);
+      document.getElementById('cust-name').focus();
+      return;
+    }
+    const phone = document.getElementById('cust-phone').value.trim();
+    const note = document.getElementById('cust-note').value.trim();
+    const totals = getCheckoutCartTotals();
+    const nextToken = menuState.next_order_number || 114;
+
+    payCheckoutState.pendingOrderPayload = {
+      custName,
+      phone,
+      note,
+      orderType: ui.orderType,
+    };
+
+    const kickerEl = document.getElementById('pay-sum-kicker');
+    const custEl = document.getElementById('pay-sum-customer');
+    const totalEl = document.getElementById('pay-sum-total');
+    if (kickerEl) kickerEl.textContent = `Token #${nextToken} • ${ui.orderType} • ${totals.count} roll${totals.count === 1 ? '' : 's'}`;
+    if (custEl) custEl.textContent = phone ? `${custName} • ${phone}` : custName;
+    if (totalEl) totalEl.textContent = `₹${totals.total}`;
+
+    setPaymentModalStep('main');
+    openModal('modal-checkout-payment');
   }
 
   function syncProfileToCheckout() {
@@ -413,7 +717,6 @@
     if (ui.profile.name && !nameEl.value) nameEl.value = ui.profile.name;
     if (ui.profile.phone && !phoneEl.value) phoneEl.value = ui.profile.phone;
     if (ui.profile.note && !noteEl.value) noteEl.value = ui.profile.note;
-    setCheckoutPaymentSelection(ui.profile.defaultPayment || PAYMENT_METHODS[0]);
 
     const initials = (ui.profile.name || 'FS')
       .trim()
@@ -776,6 +1079,46 @@
     });
   }
 
+  function updateSpotlightNavState() {
+    const wrap = document.getElementById('spotlight-carousel');
+    const prevBtn = document.getElementById('btn-spotlight-prev');
+    const nextBtn = document.getElementById('btn-spotlight-next');
+    const progWrap = document.getElementById('spotlight-progress-wrap');
+    const progThumb = document.getElementById('spotlight-progress-thumb');
+    if (!wrap) return;
+
+    const maxScroll = Math.max(0, wrap.scrollWidth - wrap.clientWidth);
+    const canScroll = maxScroll > 4;
+    if (prevBtn) prevBtn.disabled = !canScroll || wrap.scrollLeft <= 2;
+    if (nextBtn) nextBtn.disabled = !canScroll || wrap.scrollLeft >= maxScroll - 2;
+
+    if (progWrap && progThumb) {
+      progWrap.classList.toggle('hidden', !canScroll);
+      if (canScroll) {
+        const ratio = Math.max(0, Math.min(1, wrap.scrollLeft / maxScroll));
+        progThumb.style.transform = `translateX(${ratio * 32}px)`;
+      } else {
+        progThumb.style.transform = 'translateX(0px)';
+      }
+    }
+  }
+
+  function scrollSpotlightBy(dir) {
+    const wrap = document.getElementById('spotlight-carousel');
+    if (!wrap) return;
+    const card = wrap.querySelector('.spot-card');
+    const gap = 14;
+    const cardW = card ? card.getBoundingClientRect().width + gap : 230;
+    const cardsPerStep = Math.max(1, Math.floor((wrap.clientWidth * 0.78) / cardW));
+    const delta = dir * cardsPerStep * cardW;
+    const behavior = ui.settings && ui.settings.reducedMotion ? 'auto' : 'smooth';
+    if (typeof wrap.scrollBy === 'function') {
+      wrap.scrollBy({ left: delta, behavior });
+    } else {
+      wrap.scrollLeft += delta;
+    }
+  }
+
   function renderSpotlight() {
     const items = getFilteredItems();
 
@@ -790,8 +1133,10 @@
     }
 
     const wrap = document.getElementById('spotlight-carousel');
+    const prevScrollLeft = wrap ? wrap.scrollLeft : 0;
     if (!list.length) {
       wrap.innerHTML = `<div style="padding:18px;color:#7c6858;font-size:13px;">No matching Frankies for this filter. Switch Veg / Cheese above to view all rolls!</div>`;
+      updateSpotlightNavState();
       return;
     }
 
@@ -837,6 +1182,12 @@
         `;
       })
       .join('');
+
+    if (prevScrollLeft > 0) {
+      wrap.scrollLeft = prevScrollLeft;
+    }
+    updateSpotlightNavState();
+    window.requestAnimationFrame(updateSpotlightNavState);
   }
 
   function renderSearchLivePanel() {
@@ -1121,6 +1472,7 @@
 
     const container = document.getElementById('cart-items-list');
     const placeBtn = document.getElementById('btn-place-order');
+    const ctaLabelEl = document.getElementById('btn-checkout-cta');
     const mobileBar = document.getElementById('mobile-cart-bar');
     const enderTrayBtn = document.getElementById('btn-ender-view-tray');
     if (enderTrayBtn) {
@@ -1138,7 +1490,8 @@
       document.getElementById('cart-subtotal').textContent = '₹0';
       document.getElementById('cart-gst').textContent = '₹0';
       document.getElementById('cart-total').textContent = '₹0';
-      placeBtn.disabled = true;
+      if (placeBtn) placeBtn.disabled = true;
+      if (ctaLabelEl) ctaLabelEl.textContent = 'Place Order →';
       mobileBar.classList.add('hidden');
       return;
     }
@@ -1187,7 +1540,10 @@
     document.getElementById('cart-subtotal').textContent = `₹${subtotal}`;
     document.getElementById('cart-gst').textContent = `₹${gst}`;
     document.getElementById('cart-total').textContent = `₹${total}`;
-    placeBtn.disabled = false;
+    if (placeBtn) placeBtn.disabled = false;
+    if (ctaLabelEl && !payCheckoutState.submitting && !payCheckoutState.awaitingNativeUpi) {
+      ctaLabelEl.textContent = `Place Order • ₹${total} →`;
+    }
 
     mobileBar.classList.remove('hidden');
     document.getElementById('mobile-bar-count').textContent = `${totalCount} item${totalCount === 1 ? '' : 's'}`;
@@ -1861,49 +2217,30 @@
       });
     });
 
-    // Segmented Switcher: TOP SELLING / FOOD IN 10 MINS
+    // Segmented Switcher: TOP SELLING / FOOD IN 10 MINS + Carousel Arrows
     document.getElementById('spotlight-switcher').addEventListener('click', (e) => {
       const btn = e.target.closest('.seg-btn[data-spot]');
       if (!btn) return;
       ui.spotlightTab = btn.dataset.spot;
       document.querySelectorAll('#spotlight-switcher .seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      const spotWrap = document.getElementById('spotlight-carousel');
+      if (spotWrap) spotWrap.scrollLeft = 0;
       renderSpotlight();
     });
+
+    const spotPrevBtn = document.getElementById('btn-spotlight-prev');
+    const spotNextBtn = document.getElementById('btn-spotlight-next');
+    const spotCarouselEl = document.getElementById('spotlight-carousel');
+    if (spotPrevBtn) spotPrevBtn.addEventListener('click', () => scrollSpotlightBy(-1));
+    if (spotNextBtn) spotNextBtn.addEventListener('click', () => scrollSpotlightBy(1));
+    if (spotCarouselEl) spotCarouselEl.addEventListener('scroll', updateSpotlightNavState, { passive: true });
+    window.addEventListener('resize', updateSpotlightNavState);
 
     // Cart & Checkout Controls
     document.querySelectorAll('.order-type-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         ui.orderType = btn.dataset.type;
         document.querySelectorAll('.order-type-btn').forEach((b) => b.classList.toggle('active', b === btn));
-      });
-    });
-
-    document.querySelectorAll('.payment-mode-btn[data-pay-mode]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const mode = btn.dataset.payMode;
-        if (mode === 'UPI') {
-          const curUpi = document.querySelector('.payment-sub-pill.active[data-upi-app]')?.dataset.upiApp || 'GPay';
-          setCheckoutPaymentSelection(`UPI (${curUpi})`);
-        } else if (mode === 'Card') {
-          const curCard =
-            document.querySelector('.payment-sub-pill.active[data-card-type]')?.dataset.cardType ||
-            'Credit / Debit Card';
-          setCheckoutPaymentSelection(`Card (${curCard})`);
-        } else {
-          setCheckoutPaymentSelection('Cash on Delivery');
-        }
-      });
-    });
-
-    document.querySelectorAll('.payment-sub-pill[data-upi-app]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        setCheckoutPaymentSelection(`UPI (${btn.dataset.upiApp})`);
-      });
-    });
-
-    document.querySelectorAll('.payment-sub-pill[data-card-type]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        setCheckoutPaymentSelection(`Card (${btn.dataset.cardType})`);
       });
     });
 
@@ -1914,26 +2251,30 @@
       renderCart();
     });
 
-    // Place Order
-    document.getElementById('btn-place-order').addEventListener('click', async () => {
-      if (!ui.cart.length) return;
-      const custName = document.getElementById('cust-name').value.trim();
-      if (!custName) {
+    async function submitCustomerOrder(paymentMethod, busyBtnEl) {
+      if (payCheckoutState.submitting || !ui.cart.length) return;
+      const ctx = payCheckoutState.pendingOrderPayload || {
+        custName: document.getElementById('cust-name').value.trim(),
+        phone: document.getElementById('cust-phone').value.trim(),
+        note: document.getElementById('cust-note').value.trim(),
+        orderType: ui.orderType,
+      };
+      if (!ctx.custName) {
+        closeModal('modal-checkout-payment');
         showToast('Please enter your name for your order token!', true);
         document.getElementById('cust-name').focus();
         return;
       }
-      const phone = document.getElementById('cust-phone').value.trim();
-      const note = document.getElementById('cust-note').value.trim();
-      const payInput = document.getElementById('cust-payment');
-      const payment = (payInput && payInput.value) || selectedPaymentValue || PAYMENT_METHODS[0];
-      // Do not overwrite Account / Your Profile name or phone when placing an order under a token name.
-      ui.profile.defaultPayment = payment;
-      saveJsonStorage(STORAGE_PROFILE_KEY, ui.profile);
 
+      const payment = String(paymentMethod || 'Cash on Delivery').trim() || 'Cash on Delivery';
+      payCheckoutState.submitting = true;
+      const prevBtnHtml = busyBtnEl ? busyBtnEl.innerHTML : '';
+      if (busyBtnEl) {
+        busyBtnEl.disabled = true;
+        busyBtnEl.innerHTML = '<span class="fs-btn-spinner" aria-hidden="true"></span><span>Placing Order...</span>';
+      }
       const placeBtn = document.getElementById('btn-place-order');
-      placeBtn.disabled = true;
-      placeBtn.innerHTML = '<span class="fs-btn-spinner" aria-hidden="true"></span><span>Placing Order...</span>';
+      if (placeBtn) placeBtn.disabled = true;
       showTopLoader();
 
       try {
@@ -1945,10 +2286,10 @@
           },
           body: JSON.stringify({
             items: ui.cart,
-            customer_name: custName,
-            customer_phone: phone,
-            table_or_note: note,
-            order_type: ui.orderType,
+            customer_name: ctx.custName,
+            customer_phone: ctx.phone,
+            table_or_note: ctx.note,
+            order_type: ctx.orderType,
             payment_method: payment,
           }),
         });
@@ -1975,6 +2316,7 @@
         saveJsonStorage(STORAGE_ORDER_NUMS_KEY, ui.savedOrderNums);
 
         myOrders = [data.order, ...(myOrders || []).filter((o) => o.order_number !== data.order.order_number)];
+        closeModal('modal-checkout-payment');
         renderAll();
         showReceiptModal(data.order);
         if (ui.settings.alerts && typeof navigator.vibrate === 'function') {
@@ -1988,11 +2330,232 @@
       } catch (err) {
         showToast(err.message, true);
       } finally {
+        payCheckoutState.submitting = false;
+        payCheckoutState.awaitingNativeUpi = false;
         hideTopLoader();
-        placeBtn.textContent = 'Place Order & Get Token →';
+        if (busyBtnEl && busyBtnEl !== placeBtn) {
+          busyBtnEl.disabled = false;
+          busyBtnEl.innerHTML = prevBtnHtml;
+        }
+        const ctaLabelEl = document.getElementById('btn-checkout-cta');
+        if (ctaLabelEl) ctaLabelEl.textContent = getCheckoutBtnLabel();
         renderCart();
       }
+    }
+
+    async function launchRazorpayCheckoutOrPreview(gwMode, busyBtn) {
+      const keyId = String(paymentConfig.razorpayKeyId || '').trim();
+      const isCards = gwMode === 'cards';
+      const totals = getCheckoutCartTotals();
+      const ctx = payCheckoutState.pendingOrderPayload || {};
+
+      if (!keyId) {
+        // Sync modal summary strip before opening gateway preview
+        const kickerEl = document.getElementById('pay-sum-kicker');
+        const custEl = document.getElementById('pay-sum-customer');
+        const totalEl = document.getElementById('pay-sum-total');
+        const nextToken = menuState.next_order_number || 114;
+        if (kickerEl) kickerEl.textContent = `Token #${nextToken} • ${ui.orderType} • ${totals.count} roll${totals.count === 1 ? '' : 's'}`;
+        if (custEl && ctx.custName) custEl.textContent = ctx.phone ? `${ctx.custName} • ${ctx.phone}` : ctx.custName;
+        if (totalEl) totalEl.textContent = `₹${totals.total}`;
+        renderGatewayStep(gwMode);
+        openModal('modal-checkout-payment');
+        return;
+      }
+
+      const prevHtml = busyBtn ? busyBtn.innerHTML : '';
+      if (busyBtn) {
+        busyBtn.disabled = true;
+        const ctaSpan = busyBtn.querySelector('#btn-checkout-cta');
+        if (ctaSpan) ctaSpan.textContent = 'Opening Razorpay...';
+        else busyBtn.textContent = 'Opening Razorpay...';
+      }
+      const loaded = await loadRazorpayCheckoutSdk();
+      if (busyBtn) {
+        busyBtn.disabled = false;
+        busyBtn.innerHTML = prevHtml;
+      }
+
+      if (!loaded || !window.Razorpay) {
+        showToast('Could not load Razorpay Checkout. Check internet or switch payment method.', true);
+        return;
+      }
+
+      const opts = {
+        key: keyId,
+        amount: Math.max(100, Math.round(totals.total * 100)),
+        currency: 'INR',
+        name: String(paymentConfig.shopUpiName || 'Frankie Station'),
+        description: `Order Token #${menuState.next_order_number || ''}`,
+        prefill: {
+          name: ctx.custName || ui.profile.name || '',
+          email: (currentUser && currentUser.email) || ui.profile.email || '',
+          contact: ctx.phone || ui.profile.phone || '',
+        },
+        theme: { color: '#EA580C' },
+        handler: (response) => {
+          const pid = response && response.razorpay_payment_id ? ` • ${response.razorpay_payment_id}` : '';
+          const label = isCards
+            ? `Card (${payCheckoutState.cardType}${pid})`
+            : `Razorpay (${response && response.razorpay_payment_id ? response.razorpay_payment_id : 'Paid'})`;
+          submitCustomerOrder(label, busyBtn);
+        },
+        modal: {
+          ondismiss: () => {
+            showToast('Payment cancelled — tap Place Order to retry or switch payment.');
+          },
+        },
+      };
+      if (isCards) {
+        opts.config = {
+          display: {
+            blocks: { card: { name: 'Pay using Card', instruments: [{ method: 'card' }] } },
+            sequence: ['block.card'],
+            preferences: { show_default_blocks: false },
+          },
+        };
+      }
+      try {
+        const rzp = new window.Razorpay(opts);
+        rzp.on('payment.failed', (resp) => {
+          showToast((resp && resp.error && resp.error.description) || 'Payment failed', true);
+        });
+        rzp.open();
+      } catch (err) {
+        showToast('Unable to open Razorpay Checkout: ' + (err.message || err), true);
+      }
+    }
+
+    // Single Place Order button -> always opens spacious Payment Selection Modal (Cash on Delivery / Online Payments / Cards)
+    document.getElementById('btn-place-order').addEventListener('click', () => {
+      if (!ui.cart.length) return;
+      openCheckoutPaymentModal();
     });
+
+    // Checkout Payment Modal Navigation & Handlers
+    const backPayBtn = document.getElementById('btn-pay-modal-back');
+    if (backPayBtn) {
+      backPayBtn.addEventListener('click', () => {
+        if (payCheckoutState.step === 'upi') setPaymentModalStep('online');
+        else if (payCheckoutState.step === 'gateway' && payCheckoutState.gwMode === 'razorpay') setPaymentModalStep('online');
+        else setPaymentModalStep('main');
+      });
+    }
+
+    const codBtn = document.getElementById('btn-pay-choice-cod');
+    if (codBtn) {
+      codBtn.addEventListener('click', () => {
+        submitCustomerOrder('Cash on Delivery', codBtn);
+      });
+    }
+
+    const onlineChoiceBtn = document.getElementById('btn-pay-choice-online');
+    if (onlineChoiceBtn) {
+      onlineChoiceBtn.addEventListener('click', () => setPaymentModalStep('online'));
+    }
+
+    const cardsChoiceBtn = document.getElementById('btn-pay-choice-cards');
+    if (cardsChoiceBtn) {
+      cardsChoiceBtn.addEventListener('click', () => {
+        renderGatewayStep('cards');
+      });
+    }
+
+    // Selecting Google Pay / Paytm / PhonePe / Razorpay / Other UPI directly proceeds to payment
+    document.querySelectorAll('#modal-checkout-payment [data-online-app]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const appKey = btn.dataset.onlineApp;
+        if (appKey === 'razorpay') {
+          launchRazorpayCheckoutOrPreview('razorpay', btn);
+        } else {
+          renderUpiProcessStep(appKey, { autoTriggerApp: true });
+        }
+      });
+    });
+
+    const copyUpiBtn = document.getElementById('btn-pay-copy-upi');
+    if (copyUpiBtn) {
+      copyUpiBtn.addEventListener('click', async () => {
+        const upi = String(paymentConfig.shopUpiId || '').trim();
+        if (!upi) return;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(upi);
+            showToast(`Copied UPI ID: ${upi}`);
+          }
+        } catch {
+          showToast(`UPI ID: ${upi}`);
+        }
+      });
+    }
+
+    const openUpiAppLink = document.getElementById('btn-pay-upi-open-app');
+    if (openUpiAppLink) {
+      openUpiAppLink.addEventListener('click', (e) => {
+        const totals = getCheckoutCartTotals();
+        const upiData = buildUpiParams(totals.total, menuState.next_order_number || 114, '', payCheckoutState.onlineApp);
+        if (!upiData.hasRealUpi) {
+          e.preventDefault();
+          return;
+        }
+        if (window.FrankieAndroidBridge && typeof window.FrankieAndroidBridge.launchUpiPayment === 'function') {
+          e.preventDefault();
+          payCheckoutState.awaitingNativeUpi = true;
+          payCheckoutState.awaitingNativeMethod = (ONLINE_APP_META[payCheckoutState.onlineApp] || ONLINE_APP_META.gpay).methodLabel;
+          window.FrankieAndroidBridge.launchUpiPayment(payCheckoutState.onlineApp, upiData.standardUpiUri);
+        }
+      });
+    }
+
+    const confirmUpiBtn = document.getElementById('btn-pay-upi-confirm');
+    if (confirmUpiBtn) {
+      confirmUpiBtn.addEventListener('click', () => {
+        const meta = ONLINE_APP_META[payCheckoutState.onlineApp] || ONLINE_APP_META.gpay;
+        submitCustomerOrder(meta.methodLabel, confirmUpiBtn);
+      });
+    }
+
+    document.querySelectorAll('#pay-card-type-grid .pay-card-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        payCheckoutState.cardType = btn.dataset.cardType || 'Credit / Debit Card';
+        renderGatewayStep('cards');
+      });
+    });
+
+    const gwSubmitBtn = document.getElementById('btn-pay-gw-submit');
+    if (gwSubmitBtn) {
+      gwSubmitBtn.addEventListener('click', () => {
+        const keyId = String(paymentConfig.razorpayKeyId || '').trim();
+        const isCards = payCheckoutState.gwMode === 'cards';
+        const fallbackMethod = isCards ? `Card (${payCheckoutState.cardType})` : 'Razorpay (Online)';
+        if (!keyId) {
+          submitCustomerOrder(fallbackMethod, gwSubmitBtn);
+        } else {
+          launchRazorpayCheckoutOrPreview(payCheckoutState.gwMode, gwSubmitBtn);
+        }
+      });
+    }
+
+    window.onNativeUpiResult = (status, rawMsg) => {
+      const wasAwaiting = payCheckoutState.awaitingNativeUpi;
+      const targetMethod = payCheckoutState.awaitingNativeMethod || (ONLINE_APP_META[payCheckoutState.onlineApp] || ONLINE_APP_META.gpay).methodLabel;
+      payCheckoutState.awaitingNativeUpi = false;
+      const placeBtn = document.getElementById('btn-place-order');
+      const ctaLabelEl = document.getElementById('btn-checkout-cta');
+      if (placeBtn && ui.cart.length) placeBtn.disabled = false;
+      if (ctaLabelEl) ctaLabelEl.textContent = getCheckoutBtnLabel();
+
+      if (!wasAwaiting && payCheckoutState.step !== 'upi') return;
+      const st = String(status || '').trim().toUpperCase();
+      if (st === 'SUCCESS') {
+        submitCustomerOrder(targetMethod, document.getElementById('btn-pay-upi-confirm'));
+      } else if (st === 'NO_APP') {
+        renderUpiProcessStep(payCheckoutState.onlineApp, { autoTriggerApp: false });
+        showToast('No UPI app found on this device — use Cash on Delivery, Cards, or Demo confirm below.', true);
+      } else if (st === 'FAILURE' || st === 'FAILED' || st === 'CANCELLED') {
+        showToast(rawMsg || 'UPI payment cancelled or failed — tap Place Order to try again.', true);
+      }
+    };
 
     // Account / Profile View Controls
     document.getElementById('btn-account-back').addEventListener('click', () => switchTab('menu'));

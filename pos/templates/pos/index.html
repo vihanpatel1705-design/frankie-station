@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20261229c" />
+  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20261229d" />
 </head>
 <body class="{% if not is_admin %}role-cashier{% endif %}">
   <div class="app-shell">
@@ -113,6 +113,17 @@
                 <line x1="10" y1="9" x2="8" y2="9"/>
               </svg>
               <span>Sales Report</span>
+            </span>
+          </button>
+
+          <button type="button" class="nav-item" data-tab="payments">
+            <span class="nav-item-left">
+              <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="5" width="20" height="14" rx="2"/>
+                <path d="M2 10h20"/>
+                <path d="M6 15h4"/>
+              </svg>
+              <span>Payments</span>
             </span>
           </button>
         </nav>
@@ -309,6 +320,11 @@
                 <div class="tray-total-row">
                   <span>Total Payable</span>
                   <span id="tray-total">₹0</span>
+                </div>
+                <div class="tray-pay-toggle-row" id="tray-payment-pills" role="group" aria-label="Counter payment method">
+                  <button type="button" class="tray-pay-pill active" data-pos-pay="Cash on Delivery">Cash</button>
+                  <button type="button" class="tray-pay-pill" data-pos-pay="UPI / Online (POS)">Online / UPI</button>
+                  <button type="button" class="tray-pay-pill" data-pos-pay="Card (POS)">Card</button>
                 </div>
                 <button type="button" class="btn-place-order" id="btn-place-order" disabled>
                   Place Order &amp; Deduct Stock
@@ -817,6 +833,182 @@
         </div>
       </section>
 
+      <!-- TAB 7B: Payments Breakdown (Admin + Cashier) -->
+      <section class="tab-view" id="view-payments">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Payments</h1>
+            <p class="page-subtitle">See which customers paid via Online Payments (UPI / Razorpay), Cash on Delivery, or Card.</p>
+          </div>
+          <div class="header-actions">
+            <a href="/api/payments/export/?period=today" class="btn-excel-export" id="btn-payments-excel">
+              <svg class="btn-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/>
+                <polyline points="14 2 14 8 20 8"/>
+                <path d="M8 13h2l2 4 2-4h2"/>
+              </svg>
+              <span>Download Excel (.xlsx)</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="kpi-grid report-kpi-grid pay-kpi-grid">
+          <button type="button" class="kpi-card kpi-green kpi-clickable active" id="pay-kpi-all" data-pay-filter="all">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">TOTAL COLLECTED</div>
+                <div class="kpi-value" id="pay-total-collected">₹0</div>
+                <div class="kpi-sub text-emerald" id="pay-total-orders">0 paid orders</div>
+              </div>
+              <div class="kpi-icon-box icon-mint">₹</div>
+            </div>
+          </button>
+
+          <button type="button" class="kpi-card kpi-orange kpi-clickable" id="pay-kpi-online" data-pay-filter="online">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">ONLINE PAYMENTS</div>
+                <div class="kpi-value" id="pay-online-amt">₹0</div>
+                <div class="kpi-sub text-muted" id="pay-online-sub">0 orders • UPI / Razorpay</div>
+              </div>
+              <div class="kpi-icon-box icon-peach">
+                <svg class="kpi-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="5" y="2" width="14" height="20" rx="2"/>
+                  <path d="m9 10 2 2 4-4"/>
+                </svg>
+              </div>
+            </div>
+          </button>
+
+          <button type="button" class="kpi-card kpi-amber kpi-clickable" id="pay-kpi-cod" data-pay-filter="cod">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">CASH ON DELIVERY</div>
+                <div class="kpi-value" id="pay-cod-amt">₹0</div>
+                <div class="kpi-sub text-muted" id="pay-cod-sub">0 orders • COD &amp; Counter Cash</div>
+              </div>
+              <div class="kpi-icon-box icon-amber">
+                <svg class="kpi-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="6" width="20" height="12" rx="2"/>
+                  <circle cx="12" cy="12" r="2.5"/>
+                </svg>
+              </div>
+            </div>
+          </button>
+
+          <button type="button" class="kpi-card kpi-blue kpi-clickable" id="pay-kpi-card" data-pay-filter="card">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">CARD PAYMENTS</div>
+                <div class="kpi-value" id="pay-card-amt">₹0</div>
+                <div class="kpi-sub text-muted" id="pay-card-sub">0 orders • Visa, Mastercard, RuPay</div>
+              </div>
+              <div class="kpi-icon-box icon-blue">
+                <svg class="kpi-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="5" width="20" height="14" rx="2"/>
+                  <path d="M2 10h20"/>
+                  <path d="M6 15h4"/>
+                </svg>
+              </div>
+            </div>
+          </button>
+        </div>
+
+        <!-- Visual Payment Mix Bar & App Channel Breakdown -->
+        <div class="card pay-mix-card" id="pay-mix-card">
+          <div class="pay-mix-head">
+            <div>
+              <div class="pay-mix-title">Payment Split &amp; Channel Breakdown</div>
+              <div class="pay-mix-sub" id="pay-mix-subtitle">Tap any app chip or method card to filter customers below.</div>
+            </div>
+            <span class="report-showing-pill" id="pay-showing-pill">Showing: Today</span>
+          </div>
+          <div class="pay-mix-bar" id="pay-mix-bar" aria-label="Payment split bar">
+            <span class="pay-seg pay-seg-online" id="pay-seg-online" style="width:0%"></span>
+            <span class="pay-seg pay-seg-cod" id="pay-seg-cod" style="width:0%"></span>
+            <span class="pay-seg pay-seg-card" id="pay-seg-card" style="width:0%"></span>
+          </div>
+          <div class="pay-channel-chips" id="pay-channel-chips"></div>
+        </div>
+
+        <div class="report-toolbar-card">
+          <div class="report-date-row">
+            <div class="pill-group" id="pay-period-pills">
+              <button type="button" class="filter-pill active" data-period="today">Today</button>
+              <button type="button" class="filter-pill" data-period="3days">Last 3 Days</button>
+              <button type="button" class="filter-pill" data-period="weekly">Weekly</button>
+              <button type="button" class="filter-pill" data-period="monthly">Monthly</button>
+              <button type="button" class="filter-pill" data-period="yearly">Yearly</button>
+              <button type="button" class="filter-pill" data-period="all">All Dates</button>
+            </div>
+
+            <div class="report-individual-date-wrap">
+              <label class="report-date-label" for="pay-date-input">Individual Date:</label>
+              <input type="date" id="pay-date-input" class="report-date-input" />
+              <button type="button" class="btn-date-clear hidden" id="btn-pay-clear-date">Clear</button>
+            </div>
+
+            <div class="report-range-wrap">
+              <label class="report-date-label" for="pay-start-input">From:</label>
+              <input type="date" id="pay-start-input" class="report-date-input" />
+              <label class="report-date-label" for="pay-end-input">To:</label>
+              <input type="date" id="pay-end-input" class="report-date-input" />
+            </div>
+          </div>
+
+          <div class="report-search-row">
+            <div class="pill-group" id="pay-method-pills">
+              <button type="button" class="filter-pill active" data-method="all">All Methods</button>
+              <button type="button" class="filter-pill" data-method="online">Online Payments</button>
+              <button type="button" class="filter-pill" data-method="cod">Cash on Delivery</button>
+              <button type="button" class="filter-pill" data-method="card">Cards</button>
+            </div>
+
+            <div class="search-wrap flex-1">
+              <svg class="search-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"/>
+                <path d="m21 21-4.3-4.3"/>
+              </svg>
+              <input
+                type="text"
+                id="pay-search"
+                class="search-input"
+                placeholder="Search customer name, Google Pay / Paytm / RuPay, Order #, or items..."
+              />
+            </div>
+
+            <select id="pay-status-select" class="filter-select" aria-label="Filter payment status">
+              <option value="active">Active Payments</option>
+              <option value="completed">Completed Only</option>
+              <option value="preparing">Preparing Only</option>
+              <option value="all">All (incl. Cancelled)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="card table-card">
+          <div class="table-scroll">
+            <table class="data-table report-table pay-table">
+              <thead>
+                <tr>
+                  <th>DATE &amp; TIME</th>
+                  <th>ORDER #</th>
+                  <th>CUSTOMER NAME</th>
+                  <th>ITEMS ORDERED</th>
+                  <th>PAYMENT TYPE</th>
+                  <th>METHOD / APP</th>
+                  <th class="text-right">AMOUNT PAID</th>
+                  <th>STATUS</th>
+                  <th class="text-right">ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody id="pay-tbody"></tbody>
+              <tfoot id="pay-tfoot"></tfoot>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <!-- VIEW 8: Live Order Tracker (inside main pane with sidebar visible) -->
       <section class="tab-view" id="view-tracker">
         <div class="tracker-back-row">
@@ -1171,9 +1363,10 @@
 
   {{ initial_state|json_script:"initial-state-data" }}
   {{ initial_sales_report|json_script:"initial-sales-report" }}
+  {{ initial_payments_report|json_script:"initial-payments-report" }}
   {{ initial_tracker_order|json_script:"initial-tracker-order" }}
   {{ firebase_web_config|json_script:"firebase-web-config" }}
   <script type="module" src="{% static 'pos/js/firebase_auth.js' %}"></script>
-  <script src="{% static 'pos/js/app.js' %}?v=20261229c"></script>
+  <script src="{% static 'pos/js/app.js' %}?v=20261229d"></script>
 </body>
 </html>

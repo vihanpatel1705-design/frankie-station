@@ -3,9 +3,11 @@
 
   const initialRaw = document.getElementById('initial-state-data');
   const initialReportRaw = document.getElementById('initial-sales-report');
+  const initialPaymentsRaw = document.getElementById('initial-payments-report');
   const initialTrackerRaw = document.getElementById('initial-tracker-order');
   let state = initialRaw ? JSON.parse(initialRaw.textContent) : null;
   let reportData = initialReportRaw ? JSON.parse(initialReportRaw.textContent) : null;
+  let paymentsData = initialPaymentsRaw ? JSON.parse(initialPaymentsRaw.textContent) : null;
   const initialTrackerOrder = initialTrackerRaw ? JSON.parse(initialTrackerRaw.textContent) : null;
 
   const POS_THEME_KEY = 'fs_pos_theme_v1';
@@ -41,6 +43,14 @@
     reportEndDate: '',
     reportSearch: '',
     reportStatus: 'active',
+    posPaymentMethod: 'Cash on Delivery',
+    payPeriod: 'today',
+    payDate: '',
+    payStartDate: '',
+    payEndDate: '',
+    paySearch: '',
+    payStatus: 'active',
+    payMethod: 'all',
     modalSelectedIngIds: [],
     modalClearImg: false,
     confirmCallback: null,
@@ -48,6 +58,7 @@
   };
   let highlightRowTimer = null;
   let reportSearchTimer = null;
+  let paySearchTimer = null;
 
   function getCookie(name) {
     const cookies = document.cookie ? document.cookie.split(';') : [];
@@ -235,7 +246,9 @@
     }
     document.querySelectorAll('.nav-item').forEach((btn) => {
       const highlightTab =
-        tabName === 'tracker' ? (ui.previousTab === 'report' ? 'report' : 'logs') : tabName;
+        tabName === 'tracker'
+          ? (ui.previousTab === 'report' ? 'report' : ui.previousTab === 'payments' ? 'payments' : 'logs')
+          : tabName;
       btn.classList.toggle('active', btn.dataset.tab === highlightTab);
     });
     document.querySelectorAll('.tab-view').forEach((view) => {
@@ -243,6 +256,8 @@
     });
     if (tabName === 'report') {
       fetchSalesReport();
+    } else if (tabName === 'payments') {
+      fetchPaymentsReport();
     }
   }
 
@@ -254,6 +269,8 @@
       const backLabel =
         ui.previousTab === 'report'
           ? 'Back to Sales Report'
+          : ui.previousTab === 'payments'
+          ? 'Back to Payments'
           : ui.previousTab === 'pos'
           ? 'Back to POS & Orders'
           : 'Back to Order History';
@@ -387,11 +404,16 @@
     if (!preserveEditableTabs || ui.activeTab === 'report') {
       renderSalesReport();
     }
+    if (!preserveEditableTabs || ui.activeTab === 'payments') {
+      renderPaymentsReport();
+    }
     if (ui.activeTab === 'tracker' && ui.trackedOrderNumber) {
       renderTracker();
     }
     if (!preserveEditableTabs && ui.activeTab === 'report') {
       fetchSalesReport();
+    } else if (!preserveEditableTabs && ui.activeTab === 'payments') {
+      fetchPaymentsReport();
     }
   }
 
@@ -1248,6 +1270,190 @@
     `;
   }
 
+  /* ==================== PAYMENTS BREAKDOWN (ADMIN + CASHIER) ==================== */
+  function buildPaymentsQueryString() {
+    const params = new URLSearchParams();
+    params.set('period', ui.payPeriod || 'today');
+    if (ui.payPeriod === 'date' && ui.payDate) {
+      params.set('date', ui.payDate);
+    }
+    if (ui.payPeriod === 'range') {
+      if (ui.payStartDate) params.set('start_date', ui.payStartDate);
+      if (ui.payEndDate) params.set('end_date', ui.payEndDate);
+    }
+    if (ui.payMethod) {
+      params.set('method', ui.payMethod);
+    }
+    if (ui.paySearch.trim()) {
+      params.set('q', ui.paySearch.trim());
+    }
+    if (ui.payStatus) {
+      params.set('status', ui.payStatus);
+    }
+    return params.toString();
+  }
+
+  async function fetchPaymentsReport() {
+    try {
+      const qs = buildPaymentsQueryString();
+      const data = await apiGet(`/api/payments/?${qs}`);
+      paymentsData = data.payments;
+      renderPaymentsReport();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  function renderPaymentsReport() {
+    const qs = buildPaymentsQueryString();
+    const exportBtn = document.getElementById('btn-payments-excel');
+    if (exportBtn) {
+      exportBtn.href = `/api/payments/export/?${qs}`;
+    }
+
+    document.querySelectorAll('#pay-period-pills .filter-pill').forEach((p) => {
+      p.classList.toggle('active', p.dataset.period === ui.payPeriod);
+    });
+    document.querySelectorAll('#pay-method-pills .filter-pill').forEach((p) => {
+      p.classList.toggle('active', p.dataset.method === ui.payMethod);
+    });
+    document.querySelectorAll('.pay-kpi-grid .kpi-clickable').forEach((card) => {
+      card.classList.toggle('active', card.dataset.payFilter === ui.payMethod);
+    });
+    const clearPayDateBtn = document.getElementById('btn-pay-clear-date');
+    if (clearPayDateBtn) {
+      clearPayDateBtn.classList.toggle('hidden', ui.payPeriod !== 'date' && ui.payPeriod !== 'range');
+    }
+
+    if (!paymentsData) return;
+
+    const s = paymentsData.summary || {};
+    const f = paymentsData.filters || {};
+    const totalEl = document.getElementById('pay-total-collected');
+    if (!totalEl) return;
+
+    const fmtOrders = (n) => `${n || 0} order${n === 1 ? '' : 's'}`;
+    totalEl.textContent = `₹${s.total_collected || 0}`;
+    document.getElementById('pay-total-orders').textContent = `${fmtOrders(s.total_orders)} paid • ${s.online_pct || 0}% Online`;
+    document.getElementById('pay-online-amt').textContent = `₹${s.online_amount || 0}`;
+    document.getElementById('pay-online-sub').textContent = `${fmtOrders(s.online_count)} (${s.online_pct || 0}%) • UPI / Razorpay`;
+    document.getElementById('pay-cod-amt').textContent = `₹${s.cod_amount || 0}`;
+    document.getElementById('pay-cod-sub').textContent = `${fmtOrders(s.cod_count)} (${s.cod_pct || 0}%) • COD & Counter`;
+    document.getElementById('pay-card-amt').textContent = `₹${s.card_amount || 0}`;
+    document.getElementById('pay-card-sub').textContent = `${fmtOrders(s.card_count)} (${s.card_pct || 0}%) • Visa / Mastercard / RuPay`;
+    document.getElementById('pay-showing-pill').textContent = `Showing: ${f.range_label || 'Today'}`;
+
+    const segOnline = document.getElementById('pay-seg-online');
+    const segCod = document.getElementById('pay-seg-cod');
+    const segCard = document.getElementById('pay-seg-card');
+    if (segOnline) segOnline.style.width = `${s.online_pct || 0}%`;
+    if (segCod) segCod.style.width = `${s.cod_pct || 0}%`;
+    if (segCard) segCard.style.width = `${s.card_pct || 0}%`;
+
+    const channels = paymentsData.channels || [];
+    const chipsEl = document.getElementById('pay-channel-chips');
+    if (chipsEl) {
+      if (!channels.length) {
+        chipsEl.innerHTML = `<span class="pay-channel-empty">No completed or active payments in this date range yet.</span>`;
+      } else {
+        chipsEl.innerHTML = channels
+          .map((ch) => {
+            const cls = ch.category === 'online' ? 'is-online' : ch.category === 'card' ? 'is-card' : 'is-cod';
+            return `
+              <button type="button" class="pay-channel-chip ${cls} js-pay-chip-filter" data-method="${escapeHtml(ch.category)}" data-query="${escapeHtml(ch.channel)}">
+                <span class="pay-chip-dot"></span>
+                <strong>${escapeHtml(ch.channel)}</strong>
+                <span>${ch.count} order${ch.count === 1 ? '' : 's'} • ₹${ch.amount} (${ch.percent}%)</span>
+              </button>
+            `;
+          })
+          .join('');
+      }
+    }
+
+    const rows = paymentsData.rows || [];
+    const tbody = document.getElementById('pay-tbody');
+    const tfoot = document.getElementById('pay-tfoot');
+
+    if (!rows.length) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="9">
+            <div class="report-empty-wrap">
+              <div>No customer payments matched your selected method, date, or search filter.</div>
+              <div class="report-empty-actions">
+                <button type="button" class="btn-outline js-pay-quick-reset" data-period="all" data-method="all">Show All Payments</button>
+                <button type="button" class="btn-outline js-pay-quick-reset" data-period="weekly" data-method="all">View Weekly</button>
+              </div>
+            </div>
+          </td>
+        </tr>
+      `;
+      tfoot.innerHTML = '';
+      return;
+    }
+
+    tbody.innerHTML = rows
+      .map((r) => {
+        const stCls =
+          r.status === 'Preparing'
+            ? 'status-preparing'
+            : r.status === 'Completed'
+            ? 'status-completed'
+            : 'status-cancelled';
+        const catCls =
+          r.payment_category === 'online'
+            ? 'pay-cat-online'
+            : r.payment_category === 'card'
+            ? 'pay-cat-card'
+            : 'pay-cat-cod';
+        const srcBadge =
+          r.source === 'Customer App'
+            ? '<span class="online-source-pill">App</span>'
+            : '<span class="pos-source-pill">POS</span>';
+        const amtHtml =
+          r.status === 'Cancelled'
+            ? `<span class="pay-amt-cancelled">₹${r.raw_total || 0}</span>`
+            : `₹${r.total}`;
+        return `
+          <tr>
+            <td>
+              <div class="report-primary-cell" style="font-weight:700;">${escapeHtml(r.order_date_display || r.order_date)}</div>
+              <div class="order-meta-sub">${escapeHtml(r.time_label)}</div>
+            </td>
+            <td>
+              <button type="button" class="report-order-btn js-track-order" data-order="${r.order_number}" data-from="payments">#${r.order_number}</button>
+              ${srcBadge}
+            </td>
+            <td>
+              <div class="report-primary-cell" style="font-weight:700;">${escapeHtml(r.customer_name)}</div>
+              <div class="order-meta-sub">${escapeHtml(r.order_type)}</div>
+            </td>
+            <td class="pay-items-cell">${escapeHtml(r.items_summary)}</td>
+            <td><span class="pay-cat-pill ${catCls}">${escapeHtml(r.payment_category_label)}</span></td>
+            <td><span class="pay-app-detail">${escapeHtml(r.payment_method)}</span></td>
+            <td class="text-right price-cell">${amtHtml}</td>
+            <td><span class="status-pill ${stCls}">${escapeHtml(r.status)}</span></td>
+            <td class="text-right">
+              <div class="order-action-top" style="justify-content:flex-end;">
+                <button type="button" class="link-action-orange js-view-receipt" data-order="${r.order_number}">Receipt</button>
+                <button type="button" class="link-action-dark js-track-order" data-order="${r.order_number}" data-from="payments">Track</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    tfoot.innerHTML = `
+      <tr class="report-tfoot-row">
+        <td colspan="6">TOTAL PAYMENTS (${s.filtered_count || 0} active orders • Online ₹${s.online_amount || 0} • COD ₹${s.cod_amount || 0} • Card ₹${s.card_amount || 0})</td>
+        <td class="text-right report-total-sale-cell">₹${s.filtered_total || 0}</td>
+        <td colspan="2"></td>
+      </tr>
+    `;
+  }
+
   function stepCheckSvg() {
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
   }
@@ -1797,9 +2003,23 @@
 
     document.getElementById('btn-clear-tray').addEventListener('click', () => {
       ui.tray = [];
+      ui.posPaymentMethod = 'Cash on Delivery';
+      document.querySelectorAll('#tray-payment-pills .tray-pay-pill').forEach((b) => {
+        b.classList.toggle('active', b.dataset.posPay === 'Cash on Delivery');
+      });
       document.getElementById('tray-customer-note').value = '';
       renderTray();
     });
+
+    const trayPayPills = document.getElementById('tray-payment-pills');
+    if (trayPayPills) {
+      trayPayPills.addEventListener('click', (e) => {
+        const pill = e.target.closest('.tray-pay-pill');
+        if (!pill) return;
+        ui.posPaymentMethod = pill.dataset.posPay || 'Cash on Delivery';
+        trayPayPills.querySelectorAll('.tray-pay-pill').forEach((b) => b.classList.toggle('active', b === pill));
+      });
+    }
 
     // Place Order
     document.getElementById('btn-place-order').addEventListener('click', async () => {
@@ -1810,8 +2030,13 @@
           items: ui.tray,
           order_type: ui.orderType,
           customer_note: note,
+          payment_method: ui.posPaymentMethod || 'Cash on Delivery',
         });
         ui.tray = [];
+        ui.posPaymentMethod = 'Cash on Delivery';
+        document.querySelectorAll('#tray-payment-pills .tray-pay-pill').forEach((b) => {
+          b.classList.toggle('active', b.dataset.posPay === 'Cash on Delivery');
+        });
         document.getElementById('tray-customer-note').value = '';
         rememberKnownOrders(data.state);
         state = data.state;
@@ -1935,6 +2160,111 @@
       ui.reportStatus = e.target.value;
       fetchSalesReport();
     });
+
+    // Payments Filters, KPI Cards & Channel Pills
+    document.querySelectorAll('.pay-kpi-grid .kpi-clickable').forEach((card) => {
+      card.addEventListener('click', () => {
+        ui.payMethod = card.dataset.payFilter || 'all';
+        fetchPaymentsReport();
+      });
+    });
+
+    const payMethodPillsEl = document.getElementById('pay-method-pills');
+    if (payMethodPillsEl) {
+      payMethodPillsEl.addEventListener('click', (e) => {
+        const pill = e.target.closest('.filter-pill');
+        if (!pill) return;
+        ui.payMethod = pill.dataset.method || 'all';
+        fetchPaymentsReport();
+      });
+    }
+
+    const payPeriodPillsEl = document.getElementById('pay-period-pills');
+    if (payPeriodPillsEl) {
+      payPeriodPillsEl.addEventListener('click', (e) => {
+        const pill = e.target.closest('.filter-pill');
+        if (!pill) return;
+        ui.payPeriod = pill.dataset.period;
+        ui.payDate = '';
+        ui.payStartDate = '';
+        ui.payEndDate = '';
+        document.getElementById('pay-date-input').value = '';
+        document.getElementById('pay-start-input').value = '';
+        document.getElementById('pay-end-input').value = '';
+        fetchPaymentsReport();
+      });
+    }
+
+    const payDateEl = document.getElementById('pay-date-input');
+    if (payDateEl) {
+      payDateEl.addEventListener('change', (e) => {
+        const val = e.target.value;
+        if (!val) {
+          ui.payPeriod = 'today';
+          ui.payDate = '';
+        } else {
+          ui.payPeriod = 'date';
+          ui.payDate = val;
+          ui.payStartDate = '';
+          ui.payEndDate = '';
+          document.getElementById('pay-start-input').value = '';
+          document.getElementById('pay-end-input').value = '';
+        }
+        fetchPaymentsReport();
+      });
+    }
+
+    const handlePayRangeChange = () => {
+      const sVal = document.getElementById('pay-start-input').value;
+      const eVal = document.getElementById('pay-end-input').value;
+      if (!sVal && !eVal) {
+        ui.payPeriod = 'today';
+        ui.payStartDate = '';
+        ui.payEndDate = '';
+      } else {
+        ui.payPeriod = 'range';
+        ui.payStartDate = sVal;
+        ui.payEndDate = eVal;
+        ui.payDate = '';
+        document.getElementById('pay-date-input').value = '';
+      }
+      fetchPaymentsReport();
+    };
+    const payStartEl = document.getElementById('pay-start-input');
+    const payEndEl = document.getElementById('pay-end-input');
+    if (payStartEl) payStartEl.addEventListener('change', handlePayRangeChange);
+    if (payEndEl) payEndEl.addEventListener('change', handlePayRangeChange);
+
+    const payClearDateBtn = document.getElementById('btn-pay-clear-date');
+    if (payClearDateBtn) {
+      payClearDateBtn.addEventListener('click', () => {
+        ui.payPeriod = 'today';
+        ui.payDate = '';
+        ui.payStartDate = '';
+        ui.payEndDate = '';
+        document.getElementById('pay-date-input').value = '';
+        document.getElementById('pay-start-input').value = '';
+        document.getElementById('pay-end-input').value = '';
+        fetchPaymentsReport();
+      });
+    }
+
+    const paySearchEl = document.getElementById('pay-search');
+    if (paySearchEl) {
+      paySearchEl.addEventListener('input', (e) => {
+        ui.paySearch = e.target.value;
+        clearTimeout(paySearchTimer);
+        paySearchTimer = setTimeout(() => fetchPaymentsReport(), 180);
+      });
+    }
+
+    const payStatusEl = document.getElementById('pay-status-select');
+    if (payStatusEl) {
+      payStatusEl.addEventListener('change', (e) => {
+        ui.payStatus = e.target.value;
+        fetchPaymentsReport();
+      });
+    }
 
     // Open Modals
     document.getElementById('btn-add-variety').addEventListener('click', () => openVarietyModal(null));
@@ -2233,6 +2563,30 @@
         return;
       }
 
+      // Payments quick reset / channel chip filter
+      const quickPayBtn = target.closest('.js-pay-quick-reset');
+      if (quickPayBtn) {
+        ui.payPeriod = quickPayBtn.dataset.period || 'all';
+        ui.payMethod = quickPayBtn.dataset.method || 'all';
+        ui.payDate = '';
+        ui.payStartDate = '';
+        ui.payEndDate = '';
+        ui.paySearch = '';
+        document.getElementById('pay-date-input').value = '';
+        document.getElementById('pay-start-input').value = '';
+        document.getElementById('pay-end-input').value = '';
+        document.getElementById('pay-search').value = '';
+        fetchPaymentsReport();
+        return;
+      }
+
+      const chipPayBtn = target.closest('.js-pay-chip-filter');
+      if (chipPayBtn) {
+        ui.payMethod = chipPayBtn.dataset.method || 'all';
+        fetchPaymentsReport();
+        return;
+      }
+
       // Open Order Tracker
       const trackBtn = target.closest('.js-track-order');
       if (trackBtn) {
@@ -2524,7 +2878,7 @@
       const activeTag = document.activeElement ? document.activeElement.tagName : '';
       const typingInsideEditableTab =
         (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') &&
-        (ui.activeTab === 'varieties' || ui.activeTab === 'inventory' || ui.activeTab === 'bom' || ui.activeTab === 'report');
+        (ui.activeTab === 'varieties' || ui.activeTab === 'inventory' || ui.activeTab === 'bom' || ui.activeTab === 'report' || ui.activeTab === 'payments');
       if (typingInsideEditableTab) return;
 
       pollInFlight = true;
@@ -2544,6 +2898,8 @@
         renderAll({ preserveEditableTabs: editingTabs });
         if (ui.activeTab === 'report') {
           fetchSalesReport();
+        } else if (ui.activeTab === 'payments') {
+          fetchPaymentsReport();
         }
 
         if (incomingNew.length > 0) {

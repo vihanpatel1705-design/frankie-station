@@ -4762,3 +4762,233 @@ html[data-theme='dark'] .data-table tbody tr.is-highlighted-row td {
   text-align: center;
   padding: 10px 4px;
 }
+
+/* ==================== POS TRAY PAYMENT PILLS & PAYMENTS SECTION ==================== */
+.tray-pay-toggle-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.tray-pay-pill {
+  padding: 7px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-body);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+
+.tray-pay-pill:hover {
+  border-color: var(--orange-border);
+  color: var(--orange-hover);
+}
+
+.tray-pay-pill.active {
+  background: var(--orange-soft);
+  border-color: var(--orange-bright);
+  color: var(--orange-hover);
+}
+
+.kpi-blue {
+  border-top-color: #3b82f6;
+}
+
+.icon-blue {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+html[data-theme='dark'] .icon-blue {
+  background: #172554;
+  color: #60a5fa;
+}
+
+.kpi-card.kpi-clickable {
+  text-align: left;
+  font-family: inherit;
+  width: 100%;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.kpi-card.kpi-clickable:hover {
+  transform: translateY(-2px);
+  border-color: var(--orange-border);
+}
+
+.kpi-card.kpi-clickable.active {
+  box-shadow: 0 0 0 2px var(--orange-bright), var(--shadow-card);
+}
+
+.pay-mix-card {
+  padding: 16px 18px;
+  margin-bottom: 16px;
+}
+
+.pay-mix-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.pay-mix-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.pay-mix-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.pay-mix-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  margin-bottom: 12px;
+}
+
+.pay-seg {
+  display: block;
+  height: 100%;
+  transition: width 0.35s ease;
+}
+
+.pay-seg-online {
+  background: linear-gradient(90deg, #f97316, #fb923c);
+}
+
+.pay-seg-cod {
+  background: linear-gradient(90deg, #10b981, #34d399);
+}
+
+.pay-seg-card {
+  background: linear-gradient(90deg, #3b82f6, #60a5fa);
+}
+
+.pay-channel-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pay-channel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+  color: var(--text-body);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.pay-channel-chip:hover {
+  border-color: var(--orange-bright);
+  transform: translateY(-1px);
+}
+
+.pay-channel-chip strong {
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.pay-chip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.pay-channel-chip.is-online .pay-chip-dot { background: #f97316; }
+.pay-channel-chip.is-cod .pay-chip-dot { background: #10b981; }
+.pay-channel-chip.is-card .pay-chip-dot { background: #3b82f6; }
+
+.pay-channel-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.pay-cat-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.pay-cat-online {
+  background: var(--orange-soft);
+  color: var(--orange-hover);
+  border: 1px solid var(--orange-border);
+}
+
+.pay-cat-cod {
+  background: var(--emerald-bg);
+  color: var(--emerald);
+  border: 1px solid var(--emerald-border);
+}
+
+.pay-cat-card {
+  background: #eff6ff;
+  color: #2563eb;
+  border: 1px solid #bfdbfe;
+}
+
+html[data-theme='dark'] .pay-cat-card {
+  background: #172554;
+  color: #60a5fa;
+  border-color: #1e40af;
+}
+
+.pay-app-detail {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-body);
+}
+
+.pay-items-cell {
+  max-width: 240px;
+  font-size: 12px;
+  color: var(--text-body);
+}
+
+.pos-source-pill {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.pay-amt-cancelled {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}

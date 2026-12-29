@@ -28,7 +28,7 @@ from .decorators import (
     pos_admin_required,
     pos_login_required,
 )
-from .excel_export import build_sales_report_xlsx
+from .excel_export import build_payments_report_xlsx, build_sales_report_xlsx
 from .firebase_auth import (
     FirebaseConfigError,
     FirebaseTokenError,
@@ -333,9 +333,8 @@ def _fmt_display_date(d):
     return d.strftime('%d %b %Y').lstrip('0')
 
 
-def build_sales_report_payload(params=None):
-    """Build filtered Frankie Sales Report payload for Today / Weekly / Monthly / Yearly / Individual Date."""
-    _ensure_seeded()
+def _resolve_order_filter_params(params=None):
+    """Parse shared date period / range / status / search parameters for reports."""
     params = params or {}
     today = timezone.localdate()
 
@@ -400,6 +399,56 @@ def build_sales_report_payload(params=None):
         orders_qs = orders_qs.filter(status='Completed')
     elif status_filter == 'preparing':
         orders_qs = orders_qs.filter(status='Preparing')
+
+    filters = {
+        'period': period,
+        'date': (raw_date.isoformat() if raw_date else (start_d.isoformat() if period == 'date' and start_d else '')),
+        'start_date': start_d.isoformat() if start_d else '',
+        'end_date': end_d.isoformat() if end_d else '',
+        'today': today.isoformat(),
+        'range_label': range_label,
+        'q': search_q,
+        'status': status_filter,
+    }
+    return orders_qs, filters, search_q_lower
+
+
+def classify_payment_method(raw_method):
+    """Map raw POS / Customer App payment strings into Card, Online Payments, or Cash on Delivery."""
+    raw = (raw_method or 'Counter POS').strip() or 'Counter POS'
+    low = raw.lower()
+    if any(tok in low for tok in ('card', 'visa', 'mastercard', 'rupay')):
+        if 'rupay' in low:
+            channel = 'RuPay Card'
+        elif 'mastercard' in low:
+            channel = 'Mastercard'
+        elif 'visa' in low:
+            channel = 'Visa Card'
+        else:
+            channel = 'Credit / Debit Card'
+        return 'card', 'Card', channel, raw
+
+    if any(tok in low for tok in ('upi', 'gpay', 'google pay', 'paytm', 'phonepe', 'razorpay', 'online', 'bhim', 'amazon')):
+        if 'gpay' in low or 'google pay' in low:
+            channel = 'Google Pay'
+        elif 'paytm' in low:
+            channel = 'Paytm'
+        elif 'phonepe' in low:
+            channel = 'PhonePe'
+        elif 'razorpay' in low:
+            channel = 'Razorpay'
+        else:
+            channel = 'UPI / Online'
+        return 'online', 'Online Payments', channel, raw
+
+    channel = 'Counter Cash (POS)' if low == 'counter pos' else 'Cash on Delivery'
+    return 'cod', 'Cash on Delivery', channel, raw
+
+
+def build_sales_report_payload(params=None):
+    """Build filtered Frankie Sales Report payload for Today / Weekly / Monthly / Yearly / Individual Date."""
+    _ensure_seeded()
+    orders_qs, filters, search_q_lower = _resolve_order_filter_params(params)
 
     rows = []
     active_order_nums = set()
@@ -488,16 +537,7 @@ def build_sales_report_payload(params=None):
 
     now_local = timezone.localtime()
     return {
-        'filters': {
-            'period': period,
-            'date': (raw_date.isoformat() if raw_date else (start_d.isoformat() if period == 'date' and start_d else '')),
-            'start_date': start_d.isoformat() if start_d else '',
-            'end_date': end_d.isoformat() if end_d else '',
-            'today': today.isoformat(),
-            'range_label': range_label,
-            'q': search_q,
-            'status': status_filter,
-        },
+        'filters': filters,
         'rows': rows,
         'summary': {
             'row_count': len(rows),
@@ -509,6 +549,131 @@ def build_sales_report_payload(params=None):
             'avg_order_value': avg_order_value,
             'top_frankie': top_frankie,
             'top_frankie_qty': top_frankie_qty,
+        },
+        'generated_at': now_local.strftime('%d %b %Y, %I:%M %p').lstrip('0'),
+    }
+
+
+def build_payments_report_payload(params=None):
+    """Build filtered customer Payments breakdown across Card, Cash on Delivery, and Online Payments."""
+    _ensure_seeded()
+    params = params or {}
+    orders_qs, filters, search_q_lower = _resolve_order_filter_params(params)
+
+    method_filter = (params.get('method') or 'all').strip().lower()
+    if method_filter not in ('all', 'cod', 'online', 'card'):
+        method_filter = 'all'
+    filters['method'] = method_filter
+
+    cat_totals = {'online': 0, 'cod': 0, 'card': 0}
+    cat_counts = {'online': 0, 'cod': 0, 'card': 0}
+    channel_stats = {}
+
+    rows = []
+    filtered_subtotal = 0
+    filtered_gst = 0
+    filtered_total = 0
+    filtered_active_count = 0
+
+    for o in orders_qs:
+        items = list(o.items.all())
+        items_summary = ', '.join(f'{it.quantity}× {it.frankie_name}' for it in items) if items else 'Frankie Order'
+        cust_name = o.customer_note.strip() or 'Walk-in Customer'
+        source_lbl = o.source or ('Customer App' if o.external_ref else 'Counter POS')
+        cat_key, cat_label, channel_label, raw_method = classify_payment_method(o.payment_method)
+        order_date_str = o.order_date.isoformat() if o.order_date else ''
+        order_date_disp = _fmt_display_date(o.order_date) if o.order_date else ''
+
+        if search_q_lower:
+            haystack = ' '.join([
+                cust_name,
+                o.order_type or '',
+                source_lbl,
+                raw_method,
+                cat_label,
+                channel_label,
+                items_summary,
+                f'#{o.order_number}',
+                order_date_str,
+                order_date_disp,
+            ]).lower()
+            if search_q_lower not in haystack:
+                continue
+
+        is_cancelled = o.status == 'Cancelled'
+        amt_paid = 0 if is_cancelled else o.total
+        sub_paid = 0 if is_cancelled else o.subtotal
+        gst_paid = 0 if is_cancelled else o.gst
+
+        if not is_cancelled:
+            cat_totals[cat_key] += amt_paid
+            cat_counts[cat_key] += 1
+            ch_entry = channel_stats.setdefault(
+                (channel_label, cat_key),
+                {'channel': channel_label, 'category': cat_key, 'count': 0, 'amount': 0},
+            )
+            ch_entry['count'] += 1
+            ch_entry['amount'] += amt_paid
+
+        if method_filter != 'all' and cat_key != method_filter:
+            continue
+
+        rows.append({
+            'order_number': o.order_number,
+            'order_date': order_date_str,
+            'order_date_display': order_date_disp,
+            'time_label': o.time_label,
+            'customer_name': cust_name,
+            'order_type': o.order_type,
+            'source': source_lbl,
+            'items_summary': items_summary,
+            'payment_category': cat_key,
+            'payment_category_label': cat_label,
+            'payment_channel': channel_label,
+            'payment_method': raw_method,
+            'subtotal': sub_paid,
+            'gst': gst_paid,
+            'total': amt_paid,
+            'raw_total': o.total,
+            'status': o.status,
+        })
+        if not is_cancelled:
+            filtered_subtotal += sub_paid
+            filtered_gst += gst_paid
+            filtered_total += amt_paid
+            filtered_active_count += 1
+
+    all_collected = cat_totals['online'] + cat_totals['cod'] + cat_totals['card']
+    all_orders = cat_counts['online'] + cat_counts['cod'] + cat_counts['card']
+
+    def _pct(part, whole):
+        return round_half_up((part * 100.0) / whole) if whole > 0 else 0
+
+    channels_list = sorted(channel_stats.values(), key=lambda c: (-c['amount'], -c['count'], c['channel']))
+    for c in channels_list:
+        c['percent'] = _pct(c['amount'], all_collected)
+
+    now_local = timezone.localtime()
+    return {
+        'filters': filters,
+        'rows': rows,
+        'channels': channels_list,
+        'summary': {
+            'total_collected': all_collected,
+            'total_orders': all_orders,
+            'online_amount': cat_totals['online'],
+            'online_count': cat_counts['online'],
+            'online_pct': _pct(cat_totals['online'], all_collected),
+            'cod_amount': cat_totals['cod'],
+            'cod_count': cat_counts['cod'],
+            'cod_pct': _pct(cat_totals['cod'], all_collected),
+            'card_amount': cat_totals['card'],
+            'card_count': cat_counts['card'],
+            'card_pct': _pct(cat_totals['card'], all_collected),
+            'filtered_count': filtered_active_count,
+            'filtered_subtotal': filtered_subtotal,
+            'filtered_gst': filtered_gst,
+            'filtered_total': filtered_total,
         },
         'generated_at': now_local.strftime('%d %b %Y, %I:%M %p').lstrip('0'),
     }
@@ -701,6 +866,7 @@ def index(request):
         {
             'initial_state': state,
             'initial_sales_report': build_sales_report_payload({'period': 'today'}),
+            'initial_payments_report': build_payments_report_payload({'period': 'today'}),
             'initial_tracker_order': None,
             'current_user': build_user_payload(request.user),
             'is_admin': is_user_admin(request.user),
@@ -723,6 +889,7 @@ def order_tracker(request, order_number):
         {
             'initial_state': state,
             'initial_sales_report': build_sales_report_payload({'period': 'today'}),
+            'initial_payments_report': build_payments_report_payload({'period': 'today'}),
             'initial_tracker_order': order_number,
             'current_user': build_user_payload(request.user),
             'is_admin': is_user_admin(request.user),
@@ -861,6 +1028,29 @@ def api_export_sales_report_excel(request):
     period = report['filters'].get('period') or 'report'
     date_tag = report['filters'].get('date') or timezone.localdate().isoformat()
     filename = f'frankie-station-sales-{period}-{date_tag}.xlsx'
+    response = HttpResponse(
+        xlsx_bytes,
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response
+
+
+@require_GET
+@pos_login_required(api=True)
+def api_payments_report(request):
+    payments = build_payments_report_payload(request.GET)
+    return JsonResponse({'ok': True, 'payments': payments})
+
+
+@require_GET
+@pos_login_required(api=True)
+def api_export_payments_excel(request):
+    payments = build_payments_report_payload(request.GET)
+    xlsx_bytes = build_payments_report_xlsx(payments)
+    period = payments['filters'].get('period') or 'report'
+    date_tag = payments['filters'].get('date') or timezone.localdate().isoformat()
+    filename = f'frankie-station-payments-{period}-{date_tag}.xlsx'
     response = HttpResponse(
         xlsx_bytes,
         content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

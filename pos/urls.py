@@ -28,6 +28,8 @@ urlpatterns = [
     path('api/orders/<int:order_number>/tracker/', views.api_update_tracker_step, name='api_update_tracker_step'),
     path('api/reports/sales/', views.api_sales_report, name='api_sales_report'),
     path('api/reports/sales/export/', views.api_export_sales_report_excel, name='api_export_sales_report_excel'),
+    path('api/payments/', views.api_payments_report, name='api_payments_report'),
+    path('api/payments/export/', views.api_export_payments_excel, name='api_export_payments_excel'),
 
     # Admin-only APIs
     path('api/orders/<int:order_number>/cancel/', views.api_cancel_order, name='api_cancel_order'),
