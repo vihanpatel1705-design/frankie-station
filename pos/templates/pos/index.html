@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20261229d" />
+  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20261231p" />
 </head>
 <body class="{% if not is_admin %}role-cashier{% endif %}">
   <div class="app-shell">
@@ -125,6 +125,16 @@
               </svg>
               <span>Payments</span>
             </span>
+          </button>
+
+          <button type="button" class="nav-item" data-tab="feedback">
+            <span class="nav-item-left">
+              <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+              </svg>
+              <span>Customer Feedback</span>
+            </span>
+            <span class="nav-badge hidden" id="nav-feedback-badge">0</span>
           </button>
         </nav>
       </div>
@@ -297,12 +307,31 @@
                   </button>
                 </div>
 
-                <input
-                  type="text"
-                  id="tray-customer-note"
-                  class="tray-note-input"
-                  placeholder="Customer Name or Token Note (Optional)"
-                />
+                <div class="tray-customer-fields">
+                  <input
+                    type="text"
+                    id="tray-customer-note"
+                    class="tray-note-input"
+                    placeholder="Customer Name *"
+                    autocomplete="name"
+                    required
+                  />
+                  <input
+                    type="tel"
+                    id="tray-customer-phone"
+                    class="tray-note-input"
+                    placeholder="Phone Number *"
+                    autocomplete="tel"
+                    required
+                  />
+                  <input
+                    type="text"
+                    id="tray-table-note"
+                    class="tray-note-input"
+                    placeholder="Table # / Pickup Number *"
+                    required
+                  />
+                </div>
 
                 <div class="tray-items-container" id="tray-items-container"></div>
               </div>
@@ -322,9 +351,28 @@
                   <span id="tray-total">₹0</span>
                 </div>
                 <div class="tray-pay-toggle-row" id="tray-payment-pills" role="group" aria-label="Counter payment method">
-                  <button type="button" class="tray-pay-pill active" data-pos-pay="Cash on Delivery">Cash</button>
-                  <button type="button" class="tray-pay-pill" data-pos-pay="UPI / Online (POS)">Online / UPI</button>
-                  <button type="button" class="tray-pay-pill" data-pos-pay="Card (POS)">Card</button>
+                  <button type="button" class="tray-pay-pill active" id="btn-pos-pay-cod" data-pos-pay-cat="cod" data-pos-pay="Cash on Delivery">Cash on Delivery</button>
+                  <button type="button" class="tray-pay-pill" id="btn-pos-pay-online" data-pos-pay-cat="online">Online Payments ▾</button>
+                </div>
+                <div class="tray-online-apps hidden" id="tray-online-apps-panel" role="group" aria-label="Select online payment app">
+                  <button type="button" class="tray-app-pill active" data-pos-app-method="UPI (GPay)">Google Pay</button>
+                  <button type="button" class="tray-app-pill" data-pos-app-method="UPI (Paytm)">Paytm</button>
+                  <button type="button" class="tray-app-pill" data-pos-app-method="UPI (PhonePe)">PhonePe</button>
+                  <button type="button" class="tray-app-pill" data-pos-app-method="UPI (Other App)">Other UPI App</button>
+                  <div class="tray-upi-qr-card" id="tray-upi-qr-card">
+                    <div class="tray-upi-qr-top">
+                      <span class="tray-upi-qr-badge" id="tray-upi-qr-app-label">Google Pay • Scan &amp; Pay</span>
+                      <button type="button" class="btn-tray-qr-zoom" id="btn-expand-upi-qr">Expand ⤢</button>
+                    </div>
+                    <div class="tray-upi-qr-body">
+                      <div class="tray-upi-qr-box" id="tray-upi-qr-svg" role="button" tabindex="0" title="Tap to enlarge QR code"></div>
+                      <div class="tray-upi-qr-meta">
+                        <div class="tray-upi-qr-amt" id="tray-upi-qr-amt">Any Amount</div>
+                        <div class="tray-upi-qr-payee" id="tray-upi-qr-payee">To Frankie Station</div>
+                        <div class="tray-upi-qr-id" id="tray-upi-qr-id"></div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
                 <button type="button" class="btn-place-order" id="btn-place-order" disabled>
                   Place Order &amp; Deduct Stock
@@ -451,6 +499,17 @@
             <div class="capacity-list" id="dash-capacity-list"></div>
           </div>
         </div>
+
+        <div class="card panel-card dash-feedback-panel" style="margin-top:16px;">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Recent Customer Feedback <span class="fb-avg-badge hidden" id="dash-feedback-avg">0.0 ★</span></h2>
+              <p class="panel-subtitle">Latest star ratings &amp; reviews synced live from Customer App</p>
+            </div>
+            <button type="button" class="link-orange" id="btn-dash-view-feedback">View All →</button>
+          </div>
+          <div id="dash-feedback-list"></div>
+        </div>
       </section>
 
       <!-- TAB 3: Frankie Varieties -->
@@ -479,12 +538,16 @@
         </div>
 
         <div class="filter-bar-card">
-          <div class="search-wrap flex-1">
-            <svg class="search-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="11" cy="11" r="8"/>
-              <path d="m21 21-4.3-4.3"/>
-            </svg>
-            <input type="text" id="var-search" class="search-input" placeholder="Search Frankie variety or ingredients..." />
+          <div class="pos-search-box-wrap filter-search-box-wrap" id="var-search-box-wrap">
+            <div class="search-wrap flex-1">
+              <svg class="search-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"/>
+                <path d="m21 21-4.3-4.3"/>
+              </svg>
+              <input type="text" id="var-search" class="search-input has-clear" placeholder="Search Frankie variety or ingredients..." autocomplete="off" />
+              <button type="button" class="pos-search-clear hidden" id="btn-var-search-clear" aria-label="Clear search">×</button>
+            </div>
+            <div class="pos-search-dropdown hidden" id="var-search-dropdown"></div>
           </div>
 
           <div class="filter-controls">
@@ -564,12 +627,16 @@
         </div>
 
         <div class="filter-bar-card">
-          <div class="search-wrap flex-1">
-            <svg class="search-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="11" cy="11" r="8"/>
-              <path d="m21 21-4.3-4.3"/>
-            </svg>
-            <input type="text" id="inv-search" class="search-input" placeholder="Search Roti, Paneer, Cheese, Supplier..." />
+          <div class="pos-search-box-wrap filter-search-box-wrap" id="inv-search-box-wrap">
+            <div class="search-wrap flex-1">
+              <svg class="search-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"/>
+                <path d="m21 21-4.3-4.3"/>
+              </svg>
+              <input type="text" id="inv-search" class="search-input has-clear" placeholder="Search Roti, Paneer, Cheese, Supplier..." autocomplete="off" />
+              <button type="button" class="pos-search-clear hidden" id="btn-inv-search-clear" aria-label="Clear search">×</button>
+            </div>
+            <div class="pos-search-dropdown hidden" id="inv-search-dropdown"></div>
           </div>
 
           <div class="filter-controls">
@@ -1009,6 +1076,81 @@
         </div>
       </section>
 
+      <!-- TAB 7C: Customer Feedback -->
+      <section class="tab-view" id="view-feedback">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Customer Feedback</h1>
+            <p class="page-subtitle">Real-time customer ratings &amp; reviews synced from Customer Web &amp; Android App.</p>
+          </div>
+          <button type="button" class="btn-outline" id="btn-feedback-sync-now">↻ Sync Feedback</button>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card kpi-amber">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">AVERAGE RATING</div>
+                <div class="kpi-value" id="fb-kpi-avg">0.0 ★</div>
+                <div class="kpi-sub text-muted">Across all synced reviews</div>
+              </div>
+              <div class="kpi-icon-box icon-amber">★</div>
+            </div>
+          </div>
+
+          <div class="kpi-card kpi-orange">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">TOTAL REVIEWS</div>
+                <div class="kpi-value" id="fb-kpi-total">0</div>
+                <div class="kpi-sub text-muted">From Customer Web &amp; App</div>
+              </div>
+              <div class="kpi-icon-box icon-peach">💬</div>
+            </div>
+          </div>
+
+          <div class="kpi-card kpi-green">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">5-STAR REVIEWS</div>
+                <div class="kpi-value" id="fb-kpi-five">0</div>
+                <div class="kpi-sub text-emerald">Top satisfied customers</div>
+              </div>
+              <div class="kpi-icon-box icon-mint">✓</div>
+            </div>
+          </div>
+
+          <div class="kpi-card kpi-rose">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">NEEDS ATTENTION (≤ 3★)</div>
+                <div class="kpi-value" id="fb-kpi-low">0</div>
+                <div class="kpi-sub text-rose">Follow-up recommended</div>
+              </div>
+              <div class="kpi-icon-box icon-amber">!</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card filter-bar-card">
+          <div class="search-wrap" style="flex:1;min-width:260px;max-width:440px;">
+            <svg class="search-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="m21 21-4.3-4.3"/>
+            </svg>
+            <input type="text" id="fb-search" class="search-input" placeholder="Search customer name, phone, token #, comment..." autocomplete="off" />
+          </div>
+          <div class="pill-group" id="fb-rating-pills">
+            <button type="button" class="filter-pill active" data-rating="all">All</button>
+            <button type="button" class="filter-pill" data-rating="5">5 ★</button>
+            <button type="button" class="filter-pill" data-rating="4">4 ★</button>
+            <button type="button" class="filter-pill" data-rating="low">≤ 3 ★</button>
+          </div>
+        </div>
+
+        <div class="fb-reviews-list" id="feedback-list"></div>
+      </section>
+
       <!-- VIEW 8: Live Order Tracker (inside main pane with sidebar visible) -->
       <section class="tab-view" id="view-tracker">
         <div class="tracker-back-row">
@@ -1099,11 +1241,14 @@
   <!-- MODAL: Order Receipt -->
   <div class="modal-backdrop hidden" id="modal-receipt">
     <div class="modal-box modal-receipt-box">
-      <div class="modal-header">
-        <h3 class="modal-title" id="receipt-modal-title">Order #114 Receipt</h3>
+      <div class="modal-header receipt-modal-header">
+        <div>
+          <h3 class="modal-title" id="receipt-modal-title">Order #114 Receipt</h3>
+          <div class="receipt-header-sub">Frankie Station • Official Order Bill</div>
+        </div>
         <button type="button" class="modal-close" data-close="modal-receipt">×</button>
       </div>
-      <div class="modal-body">
+      <div class="modal-body receipt-modal-body">
         <div class="receipt-paper" id="receipt-paper"></div>
         <div class="modal-footer receipt-footer">
           <button type="button" class="btn-outline" id="btn-print-receipt">
@@ -1114,9 +1259,54 @@
             </svg>
             <span>Print</span>
           </button>
-          <button type="button" class="btn-primary" data-close="modal-receipt">Done</button>
+          <button type="button" class="btn-primary" id="btn-receipt-done">Done</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Customize POS Tray Frankie -->
+  <div class="modal-backdrop hidden" id="modal-tray-customize">
+    <div class="modal-box modal-sm">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">Customize Frankie</h3>
+          <div class="receipt-header-sub" id="pos-cust-item-name">Frankie Item</div>
+        </div>
+        <button type="button" class="modal-close" data-close="modal-tray-customize">×</button>
+      </div>
+      <form id="form-pos-customize" class="modal-body">
+        <div class="form-group">
+          <label class="form-label">Spice Level</label>
+          <div class="pos-spice-pills" id="pos-cust-spice-pills">
+            <button type="button" class="pos-spice-pill" data-spice="Mild">Mild</button>
+            <button type="button" class="pos-spice-pill active" data-spice="Medium">Medium</button>
+            <button type="button" class="pos-spice-pill" data-spice="Extra Spicy">Extra Spicy 🔥</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Quick Preferences</label>
+          <div class="pos-pref-chips" id="pos-cust-pref-chips">
+            <button type="button" class="pos-pref-chip" data-pref="Extra Mint Chutney">+ Extra Mint Chutney</button>
+            <button type="button" class="pos-pref-chip" data-pref="No Onion">No Onion</button>
+            <button type="button" class="pos-pref-chip" data-pref="Less Butter">Less Butter</button>
+            <button type="button" class="pos-pref-chip" data-pref="Extra Crispy">Extra Crispy</button>
+            <button type="button" class="pos-pref-chip" data-pref="Extra Cheese">Extra Cheese</button>
+            <button type="button" class="pos-pref-chip" data-pref="Cut into 2">Cut into 2</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="pos-cust-note">Cooking Instructions (Optional)</label>
+          <input type="text" id="pos-cust-note" class="form-input" placeholder="e.g. No garlic chutney, pack separately" />
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-modal-cancel" data-close="modal-tray-customize">Cancel</button>
+          <button type="submit" class="btn-primary" id="btn-save-pos-custom">Save Customization</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -1295,6 +1485,24 @@
 
         <div class="pos-settings-divider"></div>
 
+        <div class="pos-settings-sec-head">
+          <span class="pos-settings-sec-label">Alert Sound</span>
+          <span class="pos-settings-subpill" id="pos-sound-val">Bell On</span>
+        </div>
+
+        <div class="pos-sound-card">
+          <button type="button" class="pos-sound-row" id="row-pos-sound-toggle" aria-pressed="true">
+            <span class="pos-sound-meta">
+              <span class="pos-sound-title">New Order Bell Chime</span>
+              <span class="pos-sound-desc">Rings counter chime on incoming online orders</span>
+            </span>
+            <span class="pos-switch-pill on" id="pill-pos-sound"><span class="pos-switch-knob"></span></span>
+          </button>
+          <button type="button" class="btn-outline btn-xs pos-btn-test-sound" id="btn-pos-test-sound">🔔 Test Bell</button>
+        </div>
+
+        <div class="pos-settings-divider"></div>
+
         <div class="pos-settings-actions">
           <button type="button" class="btn-reset-demo pos-btn-reset-popup" id="btn-reset-demo" data-admin-only="1">
             <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1321,6 +1529,27 @@
     </div>
   </div>
 
+  <!-- MODAL: Low Stock Alert (Centered Popup on POS & Orders) -->
+  <div class="modal-backdrop hidden" id="modal-low-stock-alert">
+    <div class="modal-box new-order-popup-box is-low-stock-popup">
+      <div class="new-order-popup-head">
+        <div class="new-order-popup-badge-row">
+          <span class="new-order-check-dot is-low-stock-dot" aria-hidden="true">!</span>
+          <div>
+            <div class="new-order-popup-title">Low Stock Alert!</div>
+            <div class="new-order-popup-sub" id="low-stock-popup-sub">Ingredients running low</div>
+          </div>
+        </div>
+        <button type="button" class="modal-close" data-close="modal-low-stock-alert" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body new-order-popup-body" id="low-stock-popup-body"></div>
+      <div class="new-order-popup-footer low-stock-popup-footer">
+        <button type="button" class="btn-outline" id="btn-low-stock-inv" data-admin-only="1">View Stock Inventory</button>
+        <button type="button" class="btn-primary" id="btn-low-stock-ok" data-close="modal-low-stock-alert">Got It</button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: New Customer Order Alert (Centered Stacked Popup) -->
   <div class="modal-backdrop hidden" id="modal-new-order-alert">
     <div class="modal-box new-order-popup-box">
@@ -1337,6 +1566,26 @@
       <div class="modal-body new-order-popup-body" id="new-order-popup-body"></div>
       <div class="new-order-popup-footer">
         <button type="button" class="btn-primary" id="btn-new-order-ok" data-close="modal-new-order-alert">Got It</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Cancelled Order Alert (Centered Stacked Popup) -->
+  <div class="modal-backdrop hidden" id="modal-cancelled-order-alert">
+    <div class="modal-box new-order-popup-box is-cancelled-popup">
+      <div class="new-order-popup-head">
+        <div class="new-order-popup-badge-row">
+          <span class="new-order-check-dot is-cancelled-dot" aria-hidden="true">✕</span>
+          <div>
+            <div class="new-order-popup-title">Order Cancelled!</div>
+            <div class="new-order-popup-sub" id="cancelled-order-popup-sub">Order cancelled</div>
+          </div>
+        </div>
+        <button type="button" class="modal-close" data-close="modal-cancelled-order-alert" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body new-order-popup-body" id="cancelled-order-popup-body"></div>
+      <div class="new-order-popup-footer">
+        <button type="button" class="btn-danger-solid" id="btn-cancelled-order-ok" data-close="modal-cancelled-order-alert">Got It</button>
       </div>
     </div>
   </div>
@@ -1358,6 +1607,28 @@
     </div>
   </div>
 
+  <!-- MODAL: Expand POS UPI QR Code for Customer Scan -->
+  <div class="modal-backdrop hidden" id="modal-pos-upi-qr">
+    <div class="modal-box modal-sm modal-upi-qr-box">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title" id="pos-qr-modal-title">Scan &amp; Pay via UPI</h3>
+          <div class="receipt-header-sub" id="pos-qr-modal-sub">Frankie Station Official UPI QR</div>
+        </div>
+        <button type="button" class="modal-close" data-close="modal-pos-upi-qr">×</button>
+      </div>
+      <div class="modal-body pos-qr-modal-body">
+        <div class="pos-qr-modal-amt" id="pos-qr-modal-amt">Pay ₹0</div>
+        <div class="pos-qr-modal-svg-wrap" id="pos-qr-modal-svg"></div>
+        <div class="pos-qr-modal-upi-pill" id="pos-qr-modal-upi-id"></div>
+        <div class="pos-qr-modal-hint">Ask the customer to scan with Google Pay, Paytm, PhonePe, or any UPI app, then click Place Order &amp; Deduct Stock.</div>
+        <div class="modal-footer">
+          <button type="button" class="btn-primary" data-close="modal-pos-upi-qr">Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Stack -->
   <div class="toast-container" id="toast-container"></div>
 
@@ -1366,7 +1637,8 @@
   {{ initial_payments_report|json_script:"initial-payments-report" }}
   {{ initial_tracker_order|json_script:"initial-tracker-order" }}
   {{ firebase_web_config|json_script:"firebase-web-config" }}
-  <script type="module" src="{% static 'pos/js/firebase_auth.js' %}"></script>
-  <script src="{% static 'pos/js/app.js' %}?v=20261229d"></script>
+  <script type="module" src="{% static 'pos/js/firebase_auth.js' %}?v=20261231p"></script>
+  <script src="{% static 'pos/js/upi_qr.js' %}?v=20261231p"></script>
+  <script src="{% static 'pos/js/app.js' %}?v=20261231p"></script>
 </body>
 </html>

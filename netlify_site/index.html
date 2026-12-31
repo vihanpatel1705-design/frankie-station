@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" id="meta-theme-color" content="#F7F1E7" />
   <meta name="color-scheme" content="light dark" />
-  <script>(function(){try{var r=localStorage.getItem("fs_netlify_auth_user_v1");var u=r?JSON.parse(r):null;if(!u||!u.uid||!u.emailVerified){window.location.replace("/login.html");}}catch(_e){window.location.replace("/login.html");}})();</script>
+  <script>(function(){try{var d=String(window.location.pathname||"")+String(window.location.search||"");if(/\/(?:orders\/\d+\/track|track\/\d+)/i.test(d)||/[?&](?:track|order)=\d+/i.test(d)){try{sessionStorage.setItem("fs_pending_deep_link",d);}catch(_s){}}var r=localStorage.getItem("fs_netlify_auth_user_v1");var u=r?JSON.parse(r):null;if(!u||!u.uid||!u.emailVerified){window.location.replace("/login.html");}}catch(_e){window.location.replace("/login.html");}})();</script>
   <title>Frankie Station — Pure Veg &amp; Cheese Frankies</title>
   <script>(function(){try{var t=localStorage.getItem('fs_customer_theme_v1')||'beige';var r=(t==='system')?((window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'):t;if(r!=='dark'&&r!=='light'&&r!=='beige')r='beige';document.documentElement.setAttribute('data-theme',r==='beige'?'':r);document.documentElement.style.colorScheme=(r==='dark')?'dark':'light';var c=(r==='dark')?'#120F0D':(r==='light'?'#FFFFFF':'#F7F1E7');var m=document.getElementById('meta-theme-color');if(m)m.setAttribute('content',c);if(window.FrankieAndroidBridge&&typeof window.FrankieAndroidBridge.setSystemTheme==='function'){window.FrankieAndroidBridge.setSystemTheme(r);}}catch(_e){}})();</script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/customer.css?v=8aed04c8ea" />
+  <link rel="stylesheet" href="/css/customer.css?v=20d44ea191" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Frankie Station" />
@@ -35,10 +35,12 @@
         </div>
       </div>
       <div class="fs-loader-brand">Frankie Station</div>
+      <div class="fs-loader-badge hidden" id="fs-loader-badge">Live Order Tracker</div>
       <div class="fs-loader-sub" id="fs-loader-sub">Heating the tawa &amp; loading live menu...</div>
       <div class="fs-loader-progress"><span></span></div>
     </div>
   </div>
+  <script>(function(){try{var src=String(window.location.pathname||"")+String(window.location.search||"");if(!/\/(?:orders\/\d+\/track|track\/\d+)/i.test(src)&&!/[?&](?:track|order)=\d+/i.test(src)){src=String(sessionStorage.getItem("fs_pending_deep_link")||"");}var m=src.match(/\/(?:orders\/(\d+)\/track|track\/(\d+))|[?&](?:track|order)=(\d+)/i);if(m){var n=m[1]||m[2]||m[3];var b=document.getElementById("fs-loader-badge");var s=document.getElementById("fs-loader-sub");if(b)b.classList.remove("hidden");if(s)s.textContent="Opening Live Tracker for Order #"+n+"...";}}catch(_e){}})();</script>
   <!-- Sticky Top App Header + Service Tabs (Beige Theme) -->
   <header class="site-header">
     <div class="container header-inner">
@@ -371,21 +373,56 @@
             </div>
           </div>
         </div>
+      </div>
 
-        <!-- Sticky Order Tray Column -->
-        <aside class="cart-column" id="cart-drawer">
-          <div class="cart-card">
-            <div class="cart-header">
-              <div>
-                <div class="cart-title-row">
-                  <span class="cart-token-badge" id="cart-next-token">Token #114</span>
-                  <span class="cart-subtitle">Your Order Tray</span>
-                </div>
+      <!-- Mobile Floating Cart Bar (Menu View Only) -->
+      <div class="mobile-cart-bar hidden" id="mobile-cart-bar">
+        <div>
+          <div class="mobile-bar-count" id="mobile-bar-count">0 items</div>
+          <div class="mobile-bar-total" id="mobile-bar-total">₹0</div>
+        </div>
+        <button type="button" class="btn-primary" id="btn-mobile-view-cart">View Order Tray →</button>
+      </div>
+    </section>
+
+    <!-- ==================== SUB-VIEW: YOUR ORDER TRAY PAGE ==================== -->
+    <section class="view-section" id="view-tray">
+      <div class="tray-page-shell">
+        <div class="tray-page-topbar">
+          <div class="tray-top-left">
+            <button type="button" class="prof-back-btn" id="btn-tray-back" aria-label="Back to Menu">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+            </button>
+            <div>
+              <div class="tray-page-title-row">
+                <h2 class="prof-page-title">Your Order Tray</h2>
+                <span class="cart-token-badge" id="cart-next-token">Token #114</span>
               </div>
-              <button type="button" class="btn-clear-cart" id="btn-clear-cart">Clear</button>
+              <p class="tray-page-sub">Customize your rolls, choose delivery type, and proceed to payment.</p>
+            </div>
+          </div>
+          <button type="button" class="btn-clear-tray-page" id="btn-clear-cart">Clear Tray</button>
+        </div>
+
+        <div class="tray-empty-card hidden" id="tray-empty-card">
+          <div class="tray-empty-ico" aria-hidden="true">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg>
+          </div>
+          <h3>Your Order Tray is empty</h3>
+          <p>Add freshly grilled Pure Veg or Cheese Frankies from the menu to place your order.</p>
+          <button type="button" class="btn-primary" id="btn-tray-browse-menu">Browse Menu →</button>
+        </div>
+
+        <div class="tray-single-wrap" id="cart-drawer">
+          <div class="cart-card tray-unified-card">
+            <div class="cart-header">
+              <div class="cart-title-row">
+                <span class="cart-subtitle">Order &amp; Pickup Details</span>
+              </div>
+              <button type="button" class="btn-tray-add-more-hdr" id="btn-tray-add-more">+ Add More</button>
             </div>
 
-            <div class="cart-body">
+            <div class="cart-body tray-unified-body">
               <div class="order-type-toggle">
                 <button type="button" class="order-type-btn active" data-type="Takeaway / Parcel">
                   <span>🛍️</span><span>Takeaway / Parcel</span>
@@ -395,11 +432,11 @@
                 </button>
               </div>
 
-              <div class="checkout-fields">
+              <div class="checkout-fields tray-checkout-fields">
                 <input
                   type="text"
                   id="cust-name"
-                  class="checkout-input"
+                  class="checkout-input tray-input-lg"
                   placeholder="Your Name * (for token callout)"
                   required
                 />
@@ -407,22 +444,26 @@
                   <input
                     type="tel"
                     id="cust-phone"
-                    class="checkout-input"
-                    placeholder="Phone (Optional)"
+                    class="checkout-input tray-input-lg"
+                    placeholder="Phone Number *"
+                    required
                   />
                   <input
                     type="text"
                     id="cust-note"
-                    class="checkout-input"
+                    class="checkout-input tray-input-lg"
                     placeholder="Table # / Pickup Note"
                   />
                 </div>
               </div>
 
-              <div class="cart-items-list" id="cart-items-list"></div>
+              <div class="tray-inside-items-head">
+                <strong>Selected Frankies</strong>
+              </div>
+              <div class="cart-items-list tray-page-items" id="cart-items-list"></div>
             </div>
 
-            <div class="cart-footer">
+            <div class="cart-footer tray-page-footer">
               <div class="summary-row">
                 <span>Subtotal</span>
                 <span id="cart-subtotal">₹0</span>
@@ -441,16 +482,157 @@
               </button>
             </div>
           </div>
-        </aside>
-      </div>
-
-      <!-- Mobile Floating Cart Bar (Menu View Only) -->
-      <div class="mobile-cart-bar hidden" id="mobile-cart-bar">
-        <div>
-          <div class="mobile-bar-count" id="mobile-bar-count">0 items</div>
-          <div class="mobile-bar-total" id="mobile-bar-total">₹0</div>
         </div>
-        <button type="button" class="btn-primary" id="btn-mobile-view-cart">View Cart &amp; Checkout →</button>
+      </div>
+    </section>
+
+    <!-- ==================== SUB-VIEW: FULL-SCREEN CHECKOUT & CARD PAYMENT PAGE ==================== -->
+    <section class="view-section" id="view-payment">
+      <div class="pay-page-shell">
+        <div class="pay-page-topbar">
+          <button type="button" class="pay-back-btn" id="btn-pay-modal-back" aria-label="Back">←</button>
+          <h2 class="pay-page-title" id="checkout-pay-title">Choose Payment Method</h2>
+        </div>
+
+        <div class="pay-order-summary-strip" id="pay-order-summary-strip">
+          <div>
+            <div class="pay-sum-kicker" id="pay-sum-kicker">Token #114 • Takeaway / Parcel</div>
+            <div class="pay-sum-sub" id="pay-sum-customer">Customer</div>
+          </div>
+          <div class="pay-sum-total-badge" id="pay-sum-total">₹0</div>
+        </div>
+
+        <div class="pay-page-body">
+          <!-- Step 1: Main 3 Payment Categories -->
+          <div class="pay-step-panel" id="pay-step-main">
+            <div class="pay-panel-subhead">Select how you would like to pay</div>
+            <button type="button" class="pay-choice-card" id="btn-pay-choice-cod" data-pay-category="cod">
+              <span class="pay-choice-ico pay-ico-cod" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg>
+              </span>
+              <span class="pay-choice-copy">
+                <strong>Cash on Delivery</strong>
+                <span>Pay cash when collecting at counter or on delivery</span>
+              </span>
+              <span class="pay-choice-pill">Instant Token →</span>
+            </button>
+
+            <button type="button" class="pay-choice-card" id="btn-pay-choice-online" data-pay-category="online">
+              <span class="pay-choice-ico pay-ico-upi" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M9 10l2 2 4-4"/><path d="M10 18h4"/></svg>
+              </span>
+              <span class="pay-choice-copy">
+                <strong>Online Payments</strong>
+                <span>Google Pay, Paytm, PhonePe, Razorpay</span>
+              </span>
+              <span class="pay-choice-arrow">›</span>
+            </button>
+
+            <button type="button" class="pay-choice-card" id="btn-pay-choice-cards" data-pay-category="cards">
+              <span class="pay-choice-ico pay-ico-card" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/><path d="M6 15h4"/></svg>
+              </span>
+              <span class="pay-choice-copy">
+                <strong>Card</strong>
+                <span>Pay with Credit or Debit Card via Razorpay</span>
+              </span>
+              <span class="pay-choice-arrow">›</span>
+            </button>
+          </div>
+
+          <!-- Step 2: Online Payments App Picker -->
+          <div class="pay-step-panel hidden" id="pay-step-online">
+            <div class="pay-panel-subhead">Select an app to complete online payment</div>
+            <div class="pay-online-apps-grid" id="pay-online-apps-grid">
+              <button type="button" class="pay-app-tile" data-online-app="gpay">
+                <span class="pay-app-badge pay-badge-gpay">G</span>
+                <span class="pay-app-info">
+                  <strong>Google Pay UPI</strong>
+                  <span>Pay directly in Google Pay</span>
+                </span>
+                <span class="pay-app-go">›</span>
+              </button>
+              <button type="button" class="pay-app-tile" data-online-app="paytm">
+                <span class="pay-app-badge pay-badge-paytm">P</span>
+                <span class="pay-app-info">
+                  <strong>Paytm UPI</strong>
+                  <span>Pay directly in Paytm</span>
+                </span>
+                <span class="pay-app-go">›</span>
+              </button>
+              <button type="button" class="pay-app-tile" data-online-app="phonepe">
+                <span class="pay-app-badge pay-badge-phonepe">पे</span>
+                <span class="pay-app-info">
+                  <strong>PhonePe UPI</strong>
+                  <span>Pay directly in PhonePe</span>
+                </span>
+                <span class="pay-app-go">›</span>
+              </button>
+              <button type="button" class="pay-app-tile" data-online-app="razorpay">
+                <span class="pay-app-badge pay-badge-rzp">R</span>
+                <span class="pay-app-info">
+                  <strong>Razorpay</strong>
+                  <span>UPI, Wallets &amp; NetBanking</span>
+                </span>
+                <span class="pay-app-go">›</span>
+              </button>
+            </div>
+            <button type="button" class="pay-other-upi-btn" id="btn-pay-online-other" data-online-app="other">
+              <span>Other UPI Apps (BHIM, Amazon Pay, Bank UPI)</span>
+              <span>→</span>
+            </button>
+          </div>
+
+          <!-- Step 3: Direct UPI App Launch -->
+          <div class="pay-step-panel hidden" id="pay-step-upi-process">
+            <div class="pay-upi-hero-row">
+              <span class="pay-upi-app-pill" id="pay-upi-selected-app-pill">Google Pay</span>
+              <span class="pay-upi-mode-tag" id="pay-upi-mode-tag">Direct UPI</span>
+            </div>
+            <div class="pay-upi-direct-card" id="pay-upi-direct-card">
+              <div class="pay-upi-direct-badge" id="pay-upi-direct-badge">G</div>
+              <div class="pay-upi-direct-meta">
+                <div class="pay-upi-direct-amt" id="pay-upi-qr-amt">Pay ₹0</div>
+                <div class="pay-upi-direct-payee" id="pay-upi-qr-payee">To Frankie Station</div>
+                <div class="pay-upi-intent-status" id="pay-upi-intent-status">Ready to open directly in your UPI app on mobile.</div>
+                <div class="pay-upi-id-row hidden" id="pay-upi-id-row">
+                  <code id="pay-upi-id-code"></code>
+                  <button type="button" class="pay-copy-upi-btn" id="btn-pay-copy-upi">Copy</button>
+                </div>
+              </div>
+            </div>
+            <div class="pay-config-notice hidden" id="pay-upi-demo-note"></div>
+            <div class="pay-process-actions">
+              <a href="#" class="pay-open-app-btn hidden" id="btn-pay-upi-open-app">Open Google Pay App →</a>
+              <button type="button" class="btn-primary pay-confirm-btn" id="btn-pay-upi-confirm">I've Paid — Confirm Order &amp; Get Token →</button>
+            </div>
+          </div>
+
+          <!-- Step 4: Razorpay Checkout Preview -->
+          <div class="pay-step-panel hidden" id="pay-step-gateway">
+            <div class="pay-gateway-card">
+              <div class="pay-gw-top-row">
+                <div>
+                  <div class="pay-gw-title" id="pay-gw-title">Razorpay Online Checkout</div>
+                  <div class="pay-gw-sub" id="pay-gw-sub">Secured by Razorpay Checkout • UPI, Wallets &amp; NetBanking</div>
+                </div>
+                <span class="pay-gw-shield">🔒 256-bit TLS</span>
+              </div>
+
+              <div class="pay-gw-breakdown">
+                <div class="pay-gw-row"><span>Payment Gateway</span><strong id="pay-gw-provider">Razorpay</strong></div>
+                <div class="pay-gw-row"><span>Selected Option</span><strong id="pay-gw-method-label">Razorpay Checkout</strong></div>
+                <div class="pay-gw-row"><span>Amount Payable</span><strong id="pay-gw-amt">₹0</strong></div>
+              </div>
+            </div>
+
+            <div class="pay-config-notice hidden" id="pay-gw-demo-note">
+              <strong>Test / Preview Mode:</strong> Add <code>RAZORPAY_KEY_ID</code> in <code>.env</code> (<code>rzp_test_...</code> or <code>rzp_live_...</code>) to launch live Razorpay Card &amp; Wallet Checkout. Click below to test the order receipt flow now.
+            </div>
+
+            <button type="button" class="btn-primary pay-confirm-btn" id="btn-pay-gw-submit">Pay Securely &amp; Get Token →</button>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -683,11 +865,6 @@
           </button>
         </div>
 
-        <div class="acc-bottom-cta-wrap">
-          <button type="button" class="btn-browse-past-orders" id="btn-browse-past-orders">
-            BROWSE PAST ORDERS
-          </button>
-        </div>
       </div>
     </section>
 
@@ -857,166 +1034,6 @@
     </div>
   </div>
 
-  <!-- MODAL: Checkout Payment Method Selection -->
-  <div class="modal-backdrop hidden" id="modal-checkout-payment">
-    <div class="modal-box modal-payment-box">
-      <div class="modal-header modal-pay-header">
-        <div class="modal-pay-head-left">
-          <button type="button" class="pay-back-btn hidden" id="btn-pay-modal-back" aria-label="Back to payment options">←</button>
-          <h3 class="modal-title" id="checkout-pay-title">Choose Payment Method</h3>
-        </div>
-        <button type="button" class="modal-close" data-close="modal-checkout-payment" aria-label="Close Payment">×</button>
-      </div>
-      <div class="modal-body modal-pay-body">
-        <div class="pay-order-summary-strip" id="pay-order-summary-strip">
-          <div>
-            <div class="pay-sum-kicker" id="pay-sum-kicker">Token #114 • Takeaway / Parcel</div>
-            <div class="pay-sum-sub" id="pay-sum-customer">Customer</div>
-          </div>
-          <div class="pay-sum-total-badge" id="pay-sum-total">₹0</div>
-        </div>
-
-        <!-- Step 1: Main 3 Payment Categories -->
-        <div class="pay-step-panel" id="pay-step-main">
-          <button type="button" class="pay-choice-card" id="btn-pay-choice-cod" data-pay-category="cod">
-            <span class="pay-choice-ico pay-ico-cod" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg>
-            </span>
-            <span class="pay-choice-copy">
-              <strong>Cash on Delivery</strong>
-              <span>Pay cash when collecting at counter or on delivery</span>
-            </span>
-            <span class="pay-choice-pill">Instant Token →</span>
-          </button>
-
-          <button type="button" class="pay-choice-card" id="btn-pay-choice-online" data-pay-category="online">
-            <span class="pay-choice-ico pay-ico-upi" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M9 10l2 2 4-4"/><path d="M10 18h4"/></svg>
-            </span>
-            <span class="pay-choice-copy">
-              <strong>Online Payments</strong>
-              <span>Google Pay, Paytm, PhonePe, Razorpay</span>
-            </span>
-            <span class="pay-choice-arrow">›</span>
-          </button>
-
-          <button type="button" class="pay-choice-card" id="btn-pay-choice-cards" data-pay-category="cards">
-            <span class="pay-choice-ico pay-ico-card" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/><path d="M6 15h4"/></svg>
-            </span>
-            <span class="pay-choice-copy">
-              <strong>Cards</strong>
-              <span>Credit &amp; Debit Cards (Visa, Mastercard, RuPay)</span>
-            </span>
-            <span class="pay-choice-arrow">›</span>
-          </button>
-        </div>
-
-        <!-- Step 2: Online Payments App Picker -->
-        <div class="pay-step-panel hidden" id="pay-step-online">
-          <div class="pay-panel-subhead">Select an app to complete online payment</div>
-          <div class="pay-online-apps-grid" id="pay-online-apps-grid">
-            <button type="button" class="pay-app-tile" data-online-app="gpay">
-              <span class="pay-app-badge pay-badge-gpay">G</span>
-              <span class="pay-app-info">
-                <strong>Google Pay UPI</strong>
-                <span>Pay directly in Google Pay</span>
-              </span>
-              <span class="pay-app-go">›</span>
-            </button>
-            <button type="button" class="pay-app-tile" data-online-app="paytm">
-              <span class="pay-app-badge pay-badge-paytm">P</span>
-              <span class="pay-app-info">
-                <strong>Paytm UPI</strong>
-                <span>Pay directly in Paytm</span>
-              </span>
-              <span class="pay-app-go">›</span>
-            </button>
-            <button type="button" class="pay-app-tile" data-online-app="phonepe">
-              <span class="pay-app-badge pay-badge-phonepe">पे</span>
-              <span class="pay-app-info">
-                <strong>PhonePe UPI</strong>
-                <span>Pay directly in PhonePe</span>
-              </span>
-              <span class="pay-app-go">›</span>
-            </button>
-            <button type="button" class="pay-app-tile" data-online-app="razorpay">
-              <span class="pay-app-badge pay-badge-rzp">R</span>
-              <span class="pay-app-info">
-                <strong>Razorpay</strong>
-                <span>UPI, Wallets &amp; NetBanking</span>
-              </span>
-              <span class="pay-app-go">›</span>
-            </button>
-          </div>
-          <button type="button" class="pay-other-upi-btn" id="btn-pay-online-other" data-online-app="other">
-            <span>Other UPI Apps (BHIM, Amazon Pay, Bank UPI)</span>
-            <span>→</span>
-          </button>
-        </div>
-
-        <!-- Step 3: Direct UPI App Launch (No QR Code — Native Phone Intent) -->
-        <div class="pay-step-panel hidden" id="pay-step-upi-process">
-          <div class="pay-upi-hero-row">
-            <span class="pay-upi-app-pill" id="pay-upi-selected-app-pill">Google Pay</span>
-            <span class="pay-upi-mode-tag" id="pay-upi-mode-tag">Direct UPI</span>
-          </div>
-          <div class="pay-upi-direct-card" id="pay-upi-direct-card">
-            <div class="pay-upi-direct-badge" id="pay-upi-direct-badge">G</div>
-            <div class="pay-upi-direct-meta">
-              <div class="pay-upi-direct-amt" id="pay-upi-qr-amt">Pay ₹0</div>
-              <div class="pay-upi-direct-payee" id="pay-upi-qr-payee">To Frankie Station</div>
-              <div class="pay-upi-intent-status" id="pay-upi-intent-status">Ready to open directly in your UPI app on mobile.</div>
-              <div class="pay-upi-id-row hidden" id="pay-upi-id-row">
-                <code id="pay-upi-id-code"></code>
-                <button type="button" class="pay-copy-upi-btn" id="btn-pay-copy-upi">Copy</button>
-              </div>
-            </div>
-          </div>
-          <div class="pay-config-notice hidden" id="pay-upi-demo-note"></div>
-          <div class="pay-process-actions">
-            <a href="#" class="pay-open-app-btn hidden" id="btn-pay-upi-open-app">Open Google Pay App →</a>
-            <button type="button" class="btn-primary pay-confirm-btn" id="btn-pay-upi-confirm">I've Paid — Confirm Order &amp; Get Token →</button>
-          </div>
-        </div>
-
-        <!-- Step 4: Card & Razorpay Checkout Process -->
-        <div class="pay-step-panel hidden" id="pay-step-gateway">
-          <div class="pay-gateway-card">
-            <div class="pay-gw-top-row">
-              <div>
-                <div class="pay-gw-title" id="pay-gw-title">Card Payment Process</div>
-                <div class="pay-gw-sub" id="pay-gw-sub">Secured by Razorpay Checkout • Visa, Mastercard, RuPay</div>
-              </div>
-              <span class="pay-gw-shield">🔒 256-bit TLS</span>
-            </div>
-
-            <div class="pay-card-network-section" id="pay-card-network-section">
-              <div class="pay-panel-subhead" style="margin-bottom:6px;">Select Card Type</div>
-              <div class="pay-card-pills" id="pay-card-type-grid">
-                <button type="button" class="pay-card-pill active" data-card-type="Credit / Debit Card">Credit / Debit</button>
-                <button type="button" class="pay-card-pill" data-card-type="Visa / Mastercard">Visa / Mastercard</button>
-                <button type="button" class="pay-card-pill" data-card-type="RuPay Card">RuPay</button>
-              </div>
-            </div>
-
-            <div class="pay-gw-breakdown">
-              <div class="pay-gw-row"><span>Payment Gateway</span><strong id="pay-gw-provider">Razorpay</strong></div>
-              <div class="pay-gw-row"><span>Selected Option</span><strong id="pay-gw-method-label">Credit / Debit Card</strong></div>
-              <div class="pay-gw-row"><span>Amount Payable</span><strong id="pay-gw-amt">₹0</strong></div>
-            </div>
-          </div>
-
-          <div class="pay-config-notice hidden" id="pay-gw-demo-note">
-            <strong>Test / Preview Mode:</strong> Add <code>RAZORPAY_KEY_ID</code> in <code>.env</code> (<code>rzp_test_...</code> or <code>rzp_live_...</code>) to launch live Razorpay Card &amp; Wallet Checkout. Click below to test the order receipt flow now.
-          </div>
-
-          <button type="button" class="btn-primary pay-confirm-btn" id="btn-pay-gw-submit">Pay Securely &amp; Get Token →</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- MODAL: Digital Token & Receipt -->
   <div class="modal-backdrop hidden" id="modal-receipt">
     <div class="modal-box modal-receipt-box">
@@ -1027,7 +1044,7 @@
       <div class="modal-body">
         <div class="receipt-paper" id="receipt-paper"></div>
         <div class="modal-footer receipt-actions">
-          <button type="button" class="btn-primary" id="btn-receipt-track" style="width:100%;">Track Order Live →</button>
+          <button type="button" class="btn-primary" id="btn-receipt-orders" style="width:100%;">View My Orders →</button>
         </div>
       </div>
     </div>
@@ -1293,10 +1310,10 @@
   <script id="firebase-web-config" type="application/json">{"apiKey": "AIzaSyAQlgvThKusz8YSGLIdMndrfvSPsnXgcY8", "authDomain": "frankie-station-dc4a1.firebaseapp.com", "projectId": "frankie-station-dc4a1", "storageBucket": "frankie-station-dc4a1.firebasestorage.app", "messagingSenderId": "52486587085", "appId": "1:52486587085:web:40f9a3942bdd4ff9629f84"}</script>
   <script id="firebase-configured" type="application/json">true</script>
   <script id="payment-config" type="application/json">{"shopUpiId": "vihanpatel1705@oksbi", "shopUpiName": "Frankie Station", "razorpayKeyId": ""}</script>
-  <script type="module" src="/js/netlify_auth.js?v=8aed04c8ea"></script>
-  <script src="/js/cloud_bridge.js?v=8aed04c8ea"></script>
-  <script src="/js/netlify_api.js?v=8aed04c8ea"></script>
-  <script src="/js/customer.js?v=8aed04c8ea"></script>
+  <script type="module" src="/js/netlify_auth.js?v=20d44ea191"></script>
+  <script src="/js/cloud_bridge.js?v=20d44ea191"></script>
+  <script src="/js/netlify_api.js?v=20d44ea191"></script>
+  <script src="/js/customer.js?v=20d44ea191"></script>
   <script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script>
 </body>
 </html>

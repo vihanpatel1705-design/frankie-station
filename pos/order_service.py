@@ -12,6 +12,7 @@ from .models import (
     OrderItem,
     StationMeta,
     StockLog,
+    calc_can_make,
     format_num,
     round_half_up,
 )
@@ -95,7 +96,7 @@ def serialize_customer_menu():
     for v in varieties_qs:
         recipes = list(v.recipe_items.all().order_by('display_order', 'id'))
         caps = [
-            int(max(0.0, r.ingredient.current_stock) // r.quantity)
+            calc_can_make(r.ingredient.current_stock, r.quantity)
             for r in recipes
             if r.quantity > 0
         ]

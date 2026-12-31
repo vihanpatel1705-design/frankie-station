@@ -3,6 +3,8 @@
 from datetime import datetime, timezone as dt_timezone
 import hashlib
 import json
+import os
+import sys
 import threading
 import time
 
@@ -10,7 +12,8 @@ from django.conf import settings
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from .firebase_auth import FirebaseConfigError, _get_firebase_app, is_firebase_web_configured
-from .models import Order
+from .models import CustomerFeedback, Order
+from django.utils import timezone
 from .order_service import (
     OrderActionError,
     cancel_pos_order_atomic,
@@ -20,8 +23,13 @@ from .order_service import (
     serialize_order_for_customer,
     serialize_tracker_snapshot,
 )
+from .whatsapp_service import dispatch_customer_app_confirmation_async
 
 _SYNC_LOCK = threading.Lock()
+_PUSH_LOCK = threading.Lock()
+_WATCH_WAKE = threading.Event()
+_WATCHER_STARTED = False
+_WATCHER_LOCK = threading.Lock()
 _LAST_POLL_TS = 0.0
 _MENU_PUSHED_ONCE = False
 _LAST_TRACKER_HASH = None
@@ -53,6 +61,15 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['cancel_requested', 'cancel_requested_at', 'status'])
         && resource.data.status == 'Preparing';
+    }
+    match /customer_feedback/{fbId} {
+      allow create: if request.auth != null
+        && request.resource.data.customer_uid == request.auth.uid
+        && request.resource.data.pos_synced == false
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5;
+      allow read: if request.auth != null
+        && resource.data.customer_uid == request.auth.uid;
     }
   }
 }"""
@@ -205,6 +222,8 @@ def _pull_pending_orders(db):
             snap.reference.set(cloud_patch, merge=True)
             if not already_existed:
                 menu_changed = True
+                if not was_pre_cancelled and order.source == 'Customer App' and not order.whatsapp_confirm_sent:
+                    dispatch_customer_app_confirmation_async(order.order_number)
         except OrderActionError as exc:
             snap.reference.set(
                 {
@@ -218,6 +237,69 @@ def _pull_pending_orders(db):
             )
 
     return menu_changed
+
+
+def _pull_pending_feedback(db):
+    snaps = list(
+        db.collection('customer_feedback')
+        .where(filter=FieldFilter('pos_synced', '==', False))
+        .limit(40)
+        .stream()
+    )
+    if not snaps:
+        return False
+
+    snaps.sort(key=lambda s: str((s.to_dict() or {}).get('created_at_iso') or ''))
+    current_epoch = get_or_create_meta(for_update=False).sync_epoch
+    changed = False
+
+    for snap in snaps:
+        doc_id = snap.id
+        data = snap.to_dict() or {}
+        try:
+            raw_rating = int(float(data.get('rating') or 5))
+        except (TypeError, ValueError):
+            raw_rating = 5
+        rating = max(1, min(5, raw_rating))
+        try:
+            raw_ord = int(data.get('order_number') or 0)
+        except (TypeError, ValueError):
+            raw_ord = 0
+        order_num = raw_ord if raw_ord > 0 else None
+
+        cust_name = str(data.get('customer_name') or 'Customer').strip()[:150] or 'Customer'
+        cust_phone = str(data.get('customer_phone') or '').strip()[:40]
+        cust_email = str(data.get('customer_email') or '').strip()[:254]
+        comment = str(data.get('comment') or '').strip()[:1000]
+        source = str(data.get('source') or 'Customer App').strip()[:40] or 'Customer App'
+        date_lbl = str(data.get('date_label') or '').strip()[:40] or timezone.localtime().strftime('%d %b %Y, %I:%M %p').lstrip('0')
+
+        fb_obj, created = CustomerFeedback.objects.get_or_create(
+            external_ref=doc_id,
+            defaults={
+                'customer_name': cust_name,
+                'customer_phone': cust_phone,
+                'customer_email': cust_email,
+                'rating': rating,
+                'comment': comment,
+                'order_number': order_num,
+                'source': source,
+                'date_label': date_lbl,
+            },
+        )
+        if created:
+            changed = True
+        snap.reference.set(
+            {
+                'pos_synced': True,
+                'station_epoch': current_epoch,
+                'feedback_id': fb_obj.id,
+                'synced_at_iso': _now_iso(),
+            },
+            merge=True,
+        )
+
+    return changed
 
 
 def _process_cancel_requests(db):
@@ -390,7 +472,60 @@ def push_order_to_cloud(order):
         return False
 
 
-def sync_with_cloud(force=False, force_menu=False, min_poll_interval=1.8):
+def push_order_to_cloud_async(order_id, sync_menu=False):
+    """Push the latest order tracker/status state to Firestore without blocking HTTP responses."""
+    if not order_id or not is_cloud_sync_enabled():
+        return False
+    if 'test' in sys.argv:
+        ord_obj = Order.objects.filter(pk=order_id).first()
+        ok = push_order_to_cloud(ord_obj) if ord_obj else False
+        if sync_menu:
+            push_menu_to_cloud()
+        return ok
+
+    def _worker():
+        from django.db import close_old_connections
+
+        close_old_connections()
+        try:
+            with _PUSH_LOCK:
+                ord_obj = Order.objects.filter(pk=order_id).first()
+                if ord_obj:
+                    push_order_to_cloud(ord_obj)
+                if sync_menu:
+                    push_menu_to_cloud()
+        except Exception:
+            pass
+        finally:
+            close_old_connections()
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return True
+
+
+def _push_menu_async():
+    if not is_cloud_sync_enabled():
+        return
+    if 'test' in sys.argv:
+        push_menu_to_cloud()
+        return
+
+    def _worker():
+        from django.db import close_old_connections
+
+        close_old_connections()
+        try:
+            with _PUSH_LOCK:
+                push_menu_to_cloud()
+        except Exception:
+            pass
+        finally:
+            close_old_connections()
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def sync_with_cloud(force=False, force_menu=False, min_poll_interval=0.7):
     """
     Bidirectional sync step: pull unsynced customer orders & cancel requests, then update live menu.
 
@@ -415,8 +550,18 @@ def sync_with_cloud(force=False, force_menu=False, min_poll_interval=1.8):
         db = get_firestore_client()
         orders_changed = _pull_pending_orders(db)
         cancels_changed = _process_cancel_requests(db)
-        if force_menu or orders_changed or cancels_changed or not _MENU_PUSHED_ONCE:
+        _pull_pending_feedback(db)
+        if force_menu or not _MENU_PUSHED_ONCE:
             push_menu_to_cloud(db=db)
+        elif orders_changed or cancels_changed:
+            _push_menu_async()
+            _LAST_STATUS = {
+                'enabled': True,
+                'state': 'active',
+                'project_id': project_id,
+                'message': 'Live synced with Customer App (Firestore)',
+                'last_synced_at': _now_iso(),
+            }
         else:
             push_tracker_snapshot_to_cloud(db=db, force=False)
             _LAST_STATUS = {
@@ -445,3 +590,72 @@ def sync_with_cloud(force=False, force_menu=False, min_poll_interval=1.8):
         _SYNC_LOCK.release()
 
     return get_cloud_sync_status()
+
+
+def _is_web_server_process():
+    if 'test' in sys.argv:
+        return False
+    blocked_cmds = {'migrate', 'makemigrations', 'collectstatic', 'createsuperuser', 'shell', 'dbshell', 'check', 'dumpdata', 'loaddata', 'seed_demo', 'create_firebase_admin'}
+    if any(cmd in sys.argv for cmd in blocked_cmds):
+        return False
+    if 'runserver' in sys.argv:
+        return os.environ.get('RUN_MAIN') == 'true' or '--noreload' in sys.argv
+    return True
+
+
+def start_cloud_watcher_if_enabled():
+    """
+    Start realtime Firestore on_snapshot listener inside the web server process.
+
+    Reacts within milliseconds when a Customer App order hits Firestore even if the POS
+    browser tab is minimized/covered or showing a modal, enabling instant Track Order dispatch.
+    """
+    global _WATCHER_STARTED
+    if not _is_web_server_process() or not is_cloud_sync_enabled():
+        return False
+
+    with _WATCHER_LOCK:
+        if _WATCHER_STARTED:
+            return False
+        _WATCHER_STARTED = True
+
+    def _on_snap(_docs, _changes, _read_time):
+        _WATCH_WAKE.set()
+
+    def _watcher_loop():
+        from django.db import close_old_connections
+        from .whatsapp_service import _get_keepalive_session
+
+        time.sleep(0.35)
+        close_old_connections()
+        try:
+            _get_keepalive_session()
+        except Exception:
+            pass
+
+        watches = []
+        while True:
+            try:
+                if not watches:
+                    db = get_firestore_client()
+                    watches = [
+                        db.collection('customer_orders').where(filter=FieldFilter('pos_synced', '==', False)).on_snapshot(_on_snap),
+                        db.collection('customer_orders').where(filter=FieldFilter('cancel_requested', '==', True)).on_snapshot(_on_snap),
+                        db.collection('customer_feedback').where(filter=FieldFilter('pos_synced', '==', False)).on_snapshot(_on_snap),
+                    ]
+                sync_with_cloud(force=True, min_poll_interval=0.2)
+            except Exception:
+                for w in watches:
+                    try:
+                        w.unsubscribe()
+                    except Exception:
+                        pass
+                watches = []
+            finally:
+                close_old_connections()
+
+            _WATCH_WAKE.wait(timeout=8.0)
+            _WATCH_WAKE.clear()
+
+    threading.Thread(target=_watcher_loop, daemon=True).start()
+    return True

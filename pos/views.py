@@ -1,6 +1,8 @@
 import csv
 import json
+import os
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
 from django.conf import settings
@@ -17,6 +19,7 @@ from .cloud_sync import (
     get_cloud_sync_status,
     push_menu_to_cloud,
     push_order_to_cloud,
+    push_order_to_cloud_async,
     push_tracker_snapshot_to_cloud,
     reset_cloud_orders_for_new_epoch,
     sync_with_cloud,
@@ -29,6 +32,14 @@ from .decorators import (
     pos_login_required,
 )
 from .excel_export import build_payments_report_xlsx, build_sales_report_xlsx
+from .receipt_pdf import render_order_receipt_pdf
+from .whatsapp_service import (
+    dispatch_customer_app_confirmation_async,
+    is_whatsapp_cloud_api_configured,
+    prewarm_receipt_media_async,
+    send_whatsapp_order_confirmation_once,
+    send_whatsapp_order_receipt_pdf_once,
+)
 from .firebase_auth import (
     FirebaseConfigError,
     FirebaseTokenError,
@@ -37,6 +48,7 @@ from .firebase_auth import (
     verify_firebase_token,
 )
 from .models import (
+    CustomerFeedback,
     FrankieVariety,
     Ingredient,
     Order,
@@ -45,6 +57,7 @@ from .models import (
     StaffProfile,
     StationMeta,
     StockLog,
+    calc_can_make,
     format_num,
     round_half_up,
 )
@@ -158,7 +171,7 @@ def build_state_payload(user=None, sync_cloud=False):
             ing = ri.ingredient
             cost_raw += ri.quantity * ing.cost_per_unit
             if ri.quantity > 0:
-                capacities.append(int(max(0.0, ing.current_stock) // ri.quantity))
+                capacities.append(calc_can_make(ing.current_stock, ri.quantity))
             recipe_list.append({
                 'id': ri.id,
                 'ingredient_id': ing.id,
@@ -286,14 +299,55 @@ def build_state_payload(user=None, sync_cloud=False):
     max_existing_num = max((o.order_number for o in orders_qs), default=100)
     next_order_num = max(meta.next_order_number, max_existing_num + 1)
 
+    feedback_qs = list(CustomerFeedback.objects.all().order_by('-id')[:100])
+    feedback_list = [
+        {
+            'id': fb.id,
+            'customer_name': fb.customer_name or 'Customer',
+            'customer_phone': fb.customer_phone or '',
+            'customer_email': fb.customer_email or '',
+            'rating': max(1, min(5, int(fb.rating or 5))),
+            'comment': fb.comment or '',
+            'order_number': fb.order_number,
+            'source': fb.source or 'Customer App',
+            'date_label': fb.date_label or (
+                timezone.localtime(fb.created_at).strftime('%d %b %Y, %I:%M %p').lstrip('0')
+                if fb.created_at else ''
+            ),
+        }
+        for fb in feedback_qs
+    ]
+    total_fb = CustomerFeedback.objects.count()
+    if total_fb:
+        all_ratings = list(CustomerFeedback.objects.values_list('rating', flat=True))
+        avg_fb = round(sum(max(1, min(5, int(r or 5))) for r in all_ratings) / len(all_ratings), 1)
+        five_star_cnt = sum(1 for r in all_ratings if int(r or 0) == 5)
+        low_fb_cnt = sum(1 for r in all_ratings if int(r or 0) <= 3)
+    else:
+        avg_fb = 0.0
+        five_star_cnt = 0
+        low_fb_cnt = 0
+
     payload = {
         'ingredients': ingredients_data,
         'varieties': varieties_data,
         'orders': orders_data,
         'logs': logs_data,
+        'feedbacks': feedback_list,
+        'feedback_stats': {
+            'total': total_fb,
+            'avg_rating': avg_fb,
+            'five_star_count': five_star_cnt,
+            'low_rating_count': low_fb_cnt,
+        },
         'top_selling': top_selling[:3],
         'tracker_steps': Order.TRACKER_STEPS,
         'cloud_sync': cloud_status,
+        'whatsapp_cloud_configured': is_whatsapp_cloud_api_configured(),
+        'upi_config': {
+            'upi_id': (os.environ.get('SHOP_UPI_ID') or '').strip(),
+            'upi_name': (os.environ.get('SHOP_UPI_NAME') or 'Frankie Station').strip() or 'Frankie Station',
+        },
         'stats': {
             'today_revenue': today_revenue,
             'total_orders': total_active_orders,
@@ -940,11 +994,87 @@ def api_place_order(request):
     except OrderActionError as exc:
         return JsonResponse({'ok': False, 'error': str(exc)}, status=exc.status_code)
 
-    push_order_to_cloud(order)
-    push_menu_to_cloud()
+    push_order_to_cloud_async(order.id, sync_menu=True)
     state = build_state_payload(user=request.user)
     placed_order = next((o for o in state['orders'] if o['order_number'] == order.order_number), None)
+    if placed_order:
+        prewarm_receipt_media_async(placed_order, render_order_receipt_pdf)
     return JsonResponse({'ok': True, 'order': placed_order, 'state': state})
+
+
+@require_POST
+@pos_login_required(api=True)
+def api_confirm_got_it(request):
+    """
+    Triggered when POS staff (Admin or Cashier) clicks 'Got It' on incoming Customer App order popup.
+
+    Keeps new orders at Step 1 ('Order Received') so kitchen staff advance steps manually on the
+    tracker, and dispatches WhatsApp order confirmation (via Meta Cloud API with `wa.me` fallback).
+    """
+    data = _parse_json_body(request)
+    raw_nums = data.get('order_numbers') or []
+    order_nums = []
+    for x in raw_nums:
+        try:
+            n = int(x)
+            if n > 0 and n not in order_nums:
+                order_nums.append(n)
+        except (TypeError, ValueError):
+            continue
+
+    if not order_nums:
+        return JsonResponse({'ok': False, 'error': 'No order numbers provided.'}, status=400)
+
+    target_orders = list(
+        Order.objects.prefetch_related('items')
+        .filter(order_number__in=order_nums)
+        .exclude(status='Cancelled')
+    )
+    by_num = {o.order_number: serialize_order_for_customer(o) for o in target_orders}
+    targets = [by_num[n] for n in order_nums if n in by_num]
+
+    if len(targets) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+            results = list(pool.map(send_whatsapp_order_confirmation_once, targets))
+    else:
+        results = [send_whatsapp_order_confirmation_once(t) for t in targets]
+
+    state = build_state_payload(user=request.user)
+    any_sent = any(r.get('sent') for r in results)
+    return JsonResponse({
+        'ok': True,
+        'state': state,
+        'results': results,
+        'any_auto_sent': any_sent,
+        'whatsapp_cloud_configured': is_whatsapp_cloud_api_configured(),
+    })
+
+
+@require_GET
+@pos_login_required(api=True)
+def api_order_receipt_pdf(request, order_number):
+    order = get_object_or_404(Order.objects.prefetch_related('items'), order_number=order_number)
+    ord_payload = serialize_order_for_customer(order)
+    pdf_bytes = render_order_receipt_pdf(ord_payload)
+    response = HttpResponse(pdf_bytes, content_type='application/pdf')
+    response['Content-Disposition'] = f'inline; filename="Frankie_Station_Receipt_{order.order_number}.pdf"'
+    return response
+
+
+@require_POST
+@pos_login_required(api=True)
+def api_send_receipt_whatsapp(request, order_number):
+    order = get_object_or_404(Order.objects.prefetch_related('items'), order_number=order_number)
+    if order.status == 'Cancelled':
+        return JsonResponse({'ok': False, 'error': 'Cannot send receipt for a cancelled order.'}, status=400)
+    ord_payload = serialize_order_for_customer(order)
+    result = send_whatsapp_order_receipt_pdf_once(ord_payload, render_order_receipt_pdf)
+    return JsonResponse({
+        'ok': True,
+        'result': result,
+        'pdf_url': f'/api/orders/{order.order_number}/receipt.pdf',
+        'whatsapp_cloud_configured': is_whatsapp_cloud_api_configured(),
+    })
 
 
 @require_POST
@@ -955,8 +1085,7 @@ def api_mark_order_ready(request, order_number):
         order.status = 'Completed'
         order.tracker_step = 5
         order.save(update_fields=['status', 'tracker_step'])
-        push_order_to_cloud(order)
-    push_menu_to_cloud()
+        push_order_to_cloud_async(order.id)
     return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
 
 
@@ -972,8 +1101,7 @@ def api_cancel_order(request, order_number):
     except OrderActionError as exc:
         return JsonResponse({'ok': False, 'error': str(exc)}, status=exc.status_code)
 
-    push_order_to_cloud(order)
-    push_menu_to_cloud()
+    push_order_to_cloud_async(order.id)
     return JsonResponse({'ok': True, 'state': build_state_payload(user=request.user)})
 
 
@@ -1004,9 +1132,7 @@ def api_update_tracker_step(request, order_number):
 
     if updated_fields:
         order.save(update_fields=list(dict.fromkeys(updated_fields)))
-        push_order_to_cloud(order)
-        if 'tracker_step' in data:
-            push_menu_to_cloud()
+        push_order_to_cloud_async(order.id)
 
     state = build_state_payload(user=request.user)
     updated_order = next((o for o in state['orders'] if o['order_number'] == order.order_number), None)
@@ -1146,7 +1272,7 @@ def api_save_variety(request):
             ing = valid_ings.get(iid)
             if not ing:
                 continue
-            default_qty = existing_qty.get(iid, 1.0)
+            default_qty = existing_qty.get(iid, 0.02 if (ing.unit or '').lower() in ('kg', 'l') else 1.0)
             RecipeItem.objects.create(
                 frankie=variety,
                 ingredient=ing,
@@ -1450,12 +1576,70 @@ def customer_api_place_order(request):
     except OrderActionError as exc:
         return _cors_json({'ok': False, 'code': exc.code, 'error': str(exc)}, status=exc.status_code)
 
-    push_order_to_cloud(order)
-    push_menu_to_cloud()
+    push_order_to_cloud_async(order.id, sync_menu=True)
+    dispatch_customer_app_confirmation_async(order.order_number)
     return _cors_json({
         'ok': True,
         'order': serialize_order_for_customer(order),
         'menu': serialize_customer_menu(),
+    })
+
+
+@csrf_exempt
+@require_http_methods(['POST', 'OPTIONS'])
+def customer_api_feedback(request):
+    if request.method == 'OPTIONS':
+        return _cors_preflight()
+    decoded, err_resp = _authorize_customer_request(request)
+    if err_resp:
+        return err_resp
+
+    data = _parse_json_body(request)
+    try:
+        rating = max(1, min(5, int(float(data.get('rating') or 5))))
+    except (TypeError, ValueError):
+        rating = 5
+    try:
+        raw_ord = int(data.get('order_number') or 0)
+    except (TypeError, ValueError):
+        raw_ord = 0
+    order_num = raw_ord if raw_ord > 0 else None
+
+    ext_ref = str(data.get('client_feedback_id') or '').strip()[:120] or None
+    cust_name = str(data.get('customer_name') or decoded.get('name') or 'Customer').strip()[:150] or 'Customer'
+    cust_phone = str(data.get('customer_phone') or '').strip()[:40]
+    cust_email = str(data.get('customer_email') or decoded.get('email') or '').strip()[:254]
+    comment = str(data.get('comment') or '').strip()[:1000]
+    source = str(data.get('source') or 'Customer App').strip()[:40] or 'Customer App'
+    date_lbl = str(data.get('date_label') or '').strip()[:40] or timezone.localtime().strftime('%d %b %Y, %I:%M %p').lstrip('0')
+
+    defaults = {
+        'customer_name': cust_name,
+        'customer_phone': cust_phone,
+        'customer_email': cust_email,
+        'rating': rating,
+        'comment': comment,
+        'order_number': order_num,
+        'source': source,
+        'date_label': date_lbl,
+    }
+    if ext_ref:
+        fb, _ = CustomerFeedback.objects.get_or_create(external_ref=ext_ref, defaults=defaults)
+    else:
+        fb = CustomerFeedback.objects.create(**defaults)
+
+    return _cors_json({
+        'ok': True,
+        'feedback': {
+            'id': fb.id,
+            'customer_name': fb.customer_name,
+            'customer_phone': fb.customer_phone,
+            'rating': fb.rating,
+            'comment': fb.comment,
+            'order_number': fb.order_number,
+            'source': fb.source,
+            'date_label': fb.date_label,
+        },
     })
 
 
@@ -1530,10 +1714,68 @@ def customer_api_cancel_order(request, order_number):
             payload['order'] = serialize_order_for_customer(exc.order)
         return _cors_json(payload, status=exc.status_code)
 
-    push_order_to_cloud(order)
-    push_menu_to_cloud()
+    push_order_to_cloud_async(order.id, sync_menu=True)
+    dispatch_customer_app_confirmation_async(order.order_number)
     return _cors_json({
         'ok': True,
         'order': serialize_order_for_customer(order),
         'menu': serialize_customer_menu(),
+    })
+
+
+@csrf_exempt
+@require_http_methods(['POST', 'OPTIONS'])
+def customer_api_feedback(request):
+    if request.method == 'OPTIONS':
+        return _cors_preflight()
+    decoded, err_resp = _authorize_customer_request(request)
+    if err_resp:
+        return err_resp
+
+    data = _parse_json_body(request)
+    try:
+        rating = max(1, min(5, int(float(data.get('rating') or 5))))
+    except (TypeError, ValueError):
+        rating = 5
+    try:
+        raw_ord = int(data.get('order_number') or 0)
+    except (TypeError, ValueError):
+        raw_ord = 0
+    order_num = raw_ord if raw_ord > 0 else None
+
+    ext_ref = str(data.get('client_feedback_id') or '').strip()[:120] or None
+    cust_name = str(data.get('customer_name') or decoded.get('name') or 'Customer').strip()[:150] or 'Customer'
+    cust_phone = str(data.get('customer_phone') or '').strip()[:40]
+    cust_email = str(data.get('customer_email') or decoded.get('email') or '').strip()[:254]
+    comment = str(data.get('comment') or '').strip()[:1000]
+    source = str(data.get('source') or 'Customer App').strip()[:40] or 'Customer App'
+    date_lbl = str(data.get('date_label') or '').strip()[:40] or timezone.localtime().strftime('%d %b %Y, %I:%M %p').lstrip('0')
+
+    defaults = {
+        'customer_name': cust_name,
+        'customer_phone': cust_phone,
+        'customer_email': cust_email,
+        'rating': rating,
+        'comment': comment,
+        'order_number': order_num,
+        'source': source,
+        'date_label': date_lbl,
+    }
+    if ext_ref:
+        fb, _ = CustomerFeedback.objects.get_or_create(external_ref=ext_ref, defaults=defaults)
+    else:
+        fb = CustomerFeedback.objects.create(**defaults)
+
+    return _cors_json({
+        'ok': True,
+        'feedback': {
+            'id': fb.id,
+            'customer_name': fb.customer_name,
+            'customer_phone': fb.customer_phone,
+            'rating': fb.rating,
+            'comment': fb.comment,
+            'order_number': fb.order_number,
+            'source': fb.source,
+            'date_label': fb.date_label,
+        },
     })

@@ -20,5 +20,14 @@ service cloud.firestore {
              .hasOnly(['cancel_requested', 'cancel_requested_at', 'status'])
         && resource.data.status == 'Preparing';
     }
+    match /customer_feedback/{fbId} {
+      allow create: if request.auth != null
+        && request.resource.data.customer_uid == request.auth.uid
+        && request.resource.data.pos_synced == false
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5;
+      allow read: if request.auth != null
+        && resource.data.customer_uid == request.auth.uid;
+    }
   }
 }

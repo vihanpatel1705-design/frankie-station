@@ -4,6 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from .models import (
+    CustomerFeedback,
     FrankieVariety,
     Ingredient,
     Order,
@@ -28,6 +29,7 @@ def seed_demo_data(force=False):
         return
 
     StockLog.objects.all().delete()
+    CustomerFeedback.objects.all().delete()
     OrderItem.objects.all().delete()
     Order.objects.all().delete()
     RecipeItem.objects.all().delete()
@@ -51,9 +53,9 @@ def seed_demo_data(force=False):
         ('Spiced Aloo Masala', 'Fillings & Protein', 'g', 4465, 6000, 1000, 0.12, 'In-House Kitchen', 2),
         ('Malai Paneer Cubes', 'Fillings & Protein', 'pcs', 1904, 3500, 500, 0.42, 'Amul Dairy Depot', 3),
         ('Processed Cheese (Grated)', 'Dairy & Cheese', 'ml', 1184, 2000, 300, 0.55, 'Amul Dairy Depot', 4),
-        ('Eggless Garlic Mayo', 'Sauces & Chutneys', 'ml', 1335, 2500, 300, 0.28, 'Metro Wholesale', 5),
-        ('Mint Coriander Chutney', 'Sauces & Chutneys', 'ml', 1100, 1600, 200, 0.20, 'In-House Kitchen', 6),
-        ('Spicy Schezwan Sauce', 'Sauces & Chutneys', 'ml', 1410, 2000, 300, 0.24, 'Metro Wholesale', 7),
+        ('Eggless Garlic Mayo', 'Sauces & Chutneys', 'kg', 1.335, 2.5, 0.3, 280.0, 'Metro Wholesale', 5),
+        ('Mint Coriander Chutney', 'Sauces & Chutneys', 'kg', 1.1, 1.6, 0.2, 200.0, 'In-House Kitchen', 6),
+        ('Spicy Schezwan Sauce', 'Sauces & Chutneys', 'kg', 1.41, 2.0, 0.3, 240.0, 'Metro Wholesale', 7),
         ('Shredded Cabbage & Onion', 'Veggies & Produce', 'pcs', 3560, 5000, 500, 0.06, 'Local Mandi', 8),
         ('Signature Frankie Masala', 'Spices & Butter', 'g', 685, 1000, 150, 0.45, 'Spice Bazaar', 9),
         ('Salted Butter', 'Dairy & Cheese', 'g', 922, 2000, 200, 0.44, 'Amul Dairy Depot', 10),
@@ -82,10 +84,10 @@ def seed_demo_data(force=False):
                 ('Frankie Roti / Wrap', 1),
                 ('Spiced Aloo Masala', 112),
                 ('Shredded Cabbage & Onion', 45),
-                ('Mint Coriander Chutney', 20),
+                ('Mint Coriander Chutney', 0.02),
                 ('Signature Frankie Masala', 3),
                 ('Salted Butter', 5),
-                ('Eggless Garlic Mayo', 15),
+                ('Eggless Garlic Mayo', 0.015),
             ],
         ),
         (
@@ -95,9 +97,9 @@ def seed_demo_data(force=False):
             [
                 ('Frankie Roti / Wrap', 1),
                 ('Malai Paneer Cubes', 82),
-                ('Spicy Schezwan Sauce', 44),
+                ('Spicy Schezwan Sauce', 0.044),
                 ('Shredded Cabbage & Onion', 45),
-                ('Mint Coriander Chutney', 20),
+                ('Mint Coriander Chutney', 0.02),
                 ('Signature Frankie Masala', 5),
                 ('Salted Butter', 5),
             ],
@@ -110,9 +112,9 @@ def seed_demo_data(force=False):
                 ('Frankie Roti / Wrap', 1),
                 ('Spiced Aloo Masala', 111),
                 ('Processed Cheese (Grated)', 30),
-                ('Eggless Garlic Mayo', 25),
+                ('Eggless Garlic Mayo', 0.025),
                 ('Shredded Cabbage & Onion', 35),
-                ('Mint Coriander Chutney', 25),
+                ('Mint Coriander Chutney', 0.025),
                 ('Signature Frankie Masala', 5),
                 ('Salted Butter', 5),
             ],
@@ -124,12 +126,12 @@ def seed_demo_data(force=False):
             [
                 ('Frankie Roti / Wrap', 1),
                 ('Spiced Aloo Masala', 120),
-                ('Eggless Garlic Mayo', 25),
-                ('Mint Coriander Chutney', 20),
+                ('Eggless Garlic Mayo', 0.025),
+                ('Mint Coriander Chutney', 0.02),
                 ('Shredded Cabbage & Onion', 40),
                 ('Signature Frankie Masala', 4),
                 ('Salted Butter', 5),
-                ('Spicy Schezwan Sauce', 15),
+                ('Spicy Schezwan Sauce', 0.015),
             ],
         ),
         (

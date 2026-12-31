@@ -13,9 +13,21 @@ def round_half_up(value, decimals=0):
 
 def format_num(value):
     """Format numeric quantities without trailing .0 when whole."""
-    if abs(value - round(value)) < 1e-6:
-        return str(int(round(value)))
-    return f'{value:g}'
+    clean = round(float(value or 0), 4)
+    if abs(clean - round(clean)) < 1e-6:
+        return str(int(round(clean)))
+    return f'{clean:g}'
+
+
+def calc_can_make(stock, qty):
+    """Compute exact whole producible Frankie count without binary-float // drift."""
+    if qty is None or qty <= 0 or stock is None or stock <= 0:
+        return 0
+    d_stock = Decimal(str(round(float(stock), 4)))
+    d_qty = Decimal(str(round(float(qty), 4)))
+    if d_qty <= 0:
+        return 0
+    return int(d_stock // d_qty)
 
 
 class StationMeta(models.Model):
@@ -185,6 +197,8 @@ class Order(models.Model):
     source = models.CharField(max_length=30, null=True, blank=True, default='Counter POS')
     external_ref = models.CharField(max_length=120, unique=True, null=True, blank=True)
     payment_method = models.CharField(max_length=80, blank=True, default='Counter POS')
+    whatsapp_confirm_sent = models.BooleanField(default=False)
+    whatsapp_receipt_sent = models.BooleanField(default=False)
     deducted_payload = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -302,3 +316,24 @@ class StaffProfile(models.Model):
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
         self.sync_user_active()
+
+
+class CustomerFeedback(models.Model):
+    """Customer rating and comment synced from Customer Web/Android App."""
+
+    external_ref = models.CharField(max_length=120, unique=True, null=True, blank=True)
+    customer_name = models.CharField(max_length=150, default='Customer')
+    customer_phone = models.CharField(max_length=40, blank=True, default='')
+    customer_email = models.EmailField(blank=True, default='')
+    rating = models.IntegerField(default=5)
+    comment = models.TextField(blank=True, default='')
+    order_number = models.IntegerField(null=True, blank=True)
+    source = models.CharField(max_length=40, blank=True, default='Customer App')
+    date_label = models.CharField(max_length=40, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-id']
+
+    def __str__(self):
+        return f'{self.rating}★ by {self.customer_name}'

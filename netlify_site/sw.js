@@ -1,4 +1,4 @@
-const CACHE_NAME = 'frankie-station-v34';
+const CACHE_NAME = 'frankie-station-v35';
 const PRECACHE_URLS = [
   '/images/icon-192.png',
   '/manifest.webmanifest',
@@ -27,6 +27,7 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/.well-known/')) return;
 
   const netReq = req.mode === 'navigate' ? new Request(req.url, { cache: 'no-cache' }) : req;
   event.respondWith(

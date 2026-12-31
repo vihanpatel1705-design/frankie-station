@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.frankiestation.customer",
+      "sha256_cert_fingerprints": [
+        "53:39:50:05:FB:9C:8D:62:BD:94:7C:85:1F:EB:CF:9A:CA:3E:9F:5F:31:B1:57:63:0B:75:0E:68:B8:95:52:09"
+      ]
+    }
+  }
+]

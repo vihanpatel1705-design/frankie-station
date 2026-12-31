@@ -115,6 +115,7 @@
     theme: savedTheme,
     pendingTheme: savedTheme,
     fbRating: 5,
+    fbOrderContext: null,
     feedbackList: loadJsonStorage(STORAGE_FEEDBACK_KEY, []),
     location: {
       title: savedLocation.title || 'Frankie Station',
@@ -215,6 +216,26 @@
     }
   }
 
+  function showAppLoader(subText, badgeLabel = '') {
+    const loader = document.getElementById('fs-app-loader');
+    const subEl = document.getElementById('fs-loader-sub');
+    const badgeEl = document.getElementById('fs-loader-badge');
+    if (subEl && subText) {
+      subEl.textContent = subText;
+    }
+    if (badgeEl) {
+      if (badgeLabel) {
+        badgeEl.textContent = badgeLabel;
+        badgeEl.classList.remove('hidden');
+      } else {
+        badgeEl.classList.add('hidden');
+      }
+    }
+    if (loader) {
+      loader.classList.remove('is-hidden');
+    }
+  }
+
   function hideAppLoader(immediate = false) {
     const loader = document.getElementById('fs-app-loader');
     if (!loader || loader.classList.contains('is-hidden')) return;
@@ -257,7 +278,7 @@
   }
 
   function switchTab(tab, options = {}) {
-    const { preserveNavHighlight = false, persist = true } = options;
+    const { preserveNavHighlight = false, persist = true, skipTrackFetch = false } = options;
     activeTab = tab;
     if (persist) {
       try {
@@ -268,11 +289,14 @@
     }
     const navTab = tab === 'profile' ? 'account' : tab;
     document.querySelectorAll('.top-nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === navTab));
+    const cartNavBtn = document.getElementById('btn-header-cart');
+    if (cartNavBtn) cartNavBtn.classList.toggle('active', tab === 'tray' || tab === 'payment');
     if (!preserveNavHighlight) {
       document.querySelectorAll('.mbn-btn[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === navTab));
       document.querySelectorAll('.mbn-btn[data-service-jump]').forEach((b) => b.classList.remove('active'));
     }
     document.querySelectorAll('.view-section').forEach((s) => s.classList.toggle('active', s.id === 'view-' + tab));
+    updateMobileCartBarVisibility();
 
     if (tab === 'menu') {
       refreshMenuLive();
@@ -280,7 +304,7 @@
     if (tab === 'track') {
       startTrackerPolling();
       renderTrackView();
-      if (trackedOrder && trackedOrder.order_number) {
+      if (!skipTrackFetch && trackedOrder && trackedOrder.order_number) {
         fetchTrackOrder(trackedOrder.order_number, { silent: true });
       }
     } else {
@@ -368,8 +392,7 @@
   const payCheckoutState = {
     step: 'main', // 'main' | 'online' | 'upi' | 'gateway'
     onlineApp: 'gpay',
-    gwMode: 'cards', // 'cards' | 'razorpay'
-    cardType: 'Credit / Debit Card',
+    gwMode: 'razorpay',
     awaitingNativeUpi: false,
     awaitingNativeMethod: 'UPI (Google Pay)',
     submitting: false,
@@ -485,14 +508,14 @@
     Object.keys(panels).forEach((k) => {
       if (panels[k]) panels[k].classList.toggle('hidden', k !== step);
     });
-    if (backBtn) backBtn.classList.toggle('hidden', step === 'main');
+    if (backBtn) backBtn.classList.remove('hidden');
     if (titleEl) {
       if (step === 'online') titleEl.textContent = 'Online Payments';
       else if (step === 'upi') {
         const meta = ONLINE_APP_META[payCheckoutState.onlineApp] || ONLINE_APP_META.gpay;
         titleEl.textContent = `Pay via ${meta.shortName || meta.label}`;
       } else if (step === 'gateway') {
-        titleEl.textContent = payCheckoutState.gwMode === 'razorpay' ? 'Razorpay Checkout' : 'Card Payment Process';
+        titleEl.textContent = payCheckoutState.gwMode === 'cards' ? 'Razorpay Card Checkout' : 'Razorpay Checkout';
       } else {
         titleEl.textContent = 'Choose Payment Method';
       }
@@ -592,7 +615,7 @@
     if (autoTriggerApp && upiData.hasRealUpi && hasNativeBridge) {
       payCheckoutState.awaitingNativeUpi = true;
       payCheckoutState.awaitingNativeMethod = meta.methodLabel;
-      closeModal('modal-checkout-payment');
+      switchTab('tray');
       const placeBtn = document.getElementById('btn-place-order');
       const ctaEl = document.getElementById('btn-checkout-cta');
       if (placeBtn) placeBtn.disabled = true;
@@ -608,7 +631,7 @@
     }
 
     setPaymentModalStep('upi');
-    openModal('modal-checkout-payment');
+    switchTab('payment');
 
     // On Android / iOS mobile browsers with live SHOP_UPI_ID, immediately trigger the native UPIIntent deep-link
     if (autoTriggerApp && upiData.hasRealUpi && isMobileWeb && upiData.mobileLaunchUri) {
@@ -630,47 +653,41 @@
   }
 
   function renderGatewayStep(gwMode) {
-    payCheckoutState.gwMode = gwMode === 'razorpay' ? 'razorpay' : 'cards';
+    payCheckoutState.gwMode = gwMode === 'cards' ? 'cards' : 'razorpay';
     const totals = getCheckoutCartTotals();
     const shopName = String(paymentConfig.shopUpiName || 'Frankie Station').trim() || 'Frankie Station';
     const hasRzp = Boolean(String(paymentConfig.razorpayKeyId || '').trim());
+    const isCards = payCheckoutState.gwMode === 'cards';
 
     const gwTitle = document.getElementById('pay-gw-title');
     const gwSub = document.getElementById('pay-gw-sub');
-    const netSection = document.getElementById('pay-card-network-section');
     const gwProvider = document.getElementById('pay-gw-provider');
     const gwMethodLbl = document.getElementById('pay-gw-method-label');
     const gwAmt = document.getElementById('pay-gw-amt');
     const demoNote = document.getElementById('pay-gw-demo-note');
     const submitBtn = document.getElementById('btn-pay-gw-submit');
 
-    const isCards = payCheckoutState.gwMode === 'cards';
-    if (gwTitle) gwTitle.textContent = isCards ? 'Card Payment Process' : 'Razorpay Online Checkout';
+    if (gwTitle) gwTitle.textContent = isCards ? 'Razorpay Card Checkout' : 'Razorpay Online Checkout';
     if (gwSub) {
       gwSub.textContent = isCards
-        ? `Secured by Razorpay • Credit & Debit Cards (Visa, Mastercard, RuPay) • ${shopName}`
+        ? `Secured by Razorpay • Credit & Debit Cards • ${shopName}`
         : `Secured by Razorpay • UPI, Wallets, Cards & NetBanking • ${shopName}`;
     }
-    if (netSection) netSection.classList.toggle('hidden', !isCards);
     if (gwProvider) gwProvider.textContent = hasRzp ? 'Razorpay Live/Test' : 'Razorpay (Preview Mode)';
     if (gwMethodLbl) {
-      gwMethodLbl.textContent = isCards ? payCheckoutState.cardType : 'Razorpay Checkout (All Online Options)';
+      gwMethodLbl.textContent = isCards ? 'Card (Credit / Debit Card)' : 'Razorpay Checkout (All Online Options)';
     }
     if (gwAmt) gwAmt.textContent = `₹${totals.total}`;
     if (demoNote) demoNote.classList.toggle('hidden', hasRzp);
 
-    document.querySelectorAll('#pay-card-type-grid .pay-card-pill').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.cardType === payCheckoutState.cardType);
-    });
-
     if (submitBtn) {
       if (hasRzp) {
         submitBtn.textContent = isCards
-          ? `Pay ₹${totals.total} Securely via Card →`
+          ? `Open Razorpay Card Checkout (₹${totals.total}) →`
           : `Open Razorpay Checkout (₹${totals.total}) →`;
       } else {
         submitBtn.textContent = isCards
-          ? `Pay ₹${totals.total} via Card (Demo) →`
+          ? `Pay ₹${totals.total} via Razorpay Card (Demo) →`
           : `Pay ₹${totals.total} via Razorpay (Demo) →`;
       }
     }
@@ -678,16 +695,39 @@
     setPaymentModalStep('gateway');
   }
 
+  function validateCustomerOrderInputs() {
+    const nameEl = document.getElementById('cust-name');
+    const phoneEl = document.getElementById('cust-phone');
+    const custName = nameEl ? nameEl.value.trim() : '';
+    const phone = phoneEl ? phoneEl.value.trim() : '';
+    const phoneDigits = phone.replace(/\D+/g, '');
+
+    if (!custName) {
+      return { ok: false, error: 'Please enter your name for your order token!', focusEl: nameEl };
+    }
+    if (phoneDigits.length < 10) {
+      return { ok: false, error: 'Please enter a valid 10-digit phone number!', focusEl: phoneEl };
+    }
+    return {
+      ok: true,
+      custName,
+      phone,
+      note: (document.getElementById('cust-note') || {}).value ? document.getElementById('cust-note').value.trim() : '',
+      orderType: ui.orderType,
+    };
+  }
+
   function openCheckoutPaymentModal() {
     if (!ui.cart.length) return;
-    const custName = document.getElementById('cust-name').value.trim();
-    if (!custName) {
-      showToast('Please enter your name for your order token!', true);
-      document.getElementById('cust-name').focus();
+    const valid = validateCustomerOrderInputs();
+    if (!valid.ok) {
+      showToast(valid.error, true);
+      if (valid.focusEl) valid.focusEl.focus();
       return;
     }
-    const phone = document.getElementById('cust-phone').value.trim();
-    const note = document.getElementById('cust-note').value.trim();
+    const custName = valid.custName;
+    const phone = valid.phone;
+    const note = valid.note;
     const totals = getCheckoutCartTotals();
     const nextToken = menuState.next_order_number || 114;
 
@@ -706,7 +746,7 @@
     if (totalEl) totalEl.textContent = `₹${totals.total}`;
 
     setPaymentModalStep('main');
-    openModal('modal-checkout-payment');
+    switchTab('payment');
   }
 
   function syncProfileToCheckout() {
@@ -1318,11 +1358,10 @@
   /* ==================== RENDERING ==================== */
   function updateMobileCartBarVisibility() {
     const mobileBar = document.getElementById('mobile-cart-bar');
-    const drawer = document.getElementById('cart-drawer');
-    if (!mobileBar || !drawer) return;
-    const rect = drawer.getBoundingClientRect();
-    const drawerVisible = rect.width > 0 && rect.top < window.innerHeight - 110 && rect.bottom > 80;
-    mobileBar.classList.toggle('in-tray-view', drawerVisible);
+    if (!mobileBar) return;
+    const hasItems = (ui.cart || []).some((c) => menuState.items.some((m) => m.id === c.menu_item_id));
+    mobileBar.classList.toggle('hidden', !hasItems || activeTab !== 'menu');
+    mobileBar.classList.toggle('in-tray-view', activeTab !== 'menu');
   }
 
   function renderAll() {
@@ -1464,12 +1503,22 @@
   function renderCart() {
     ui.cart = ui.cart.filter((c) => menuState.items.some((m) => m.id === c.menu_item_id));
     const totalCount = ui.cart.reduce((acc, c) => acc + c.quantity, 0);
+    const headerCartBtn = document.getElementById('btn-header-cart');
     const headerBadge = document.getElementById('header-cart-badge');
+    const clearBtn = document.getElementById('btn-clear-cart');
+    if (headerCartBtn) {
+      headerCartBtn.classList.toggle('has-items', totalCount > 0);
+    }
     if (headerBadge) {
       headerBadge.textContent = totalCount;
       headerBadge.classList.toggle('is-zero', totalCount <= 0);
     }
+    if (clearBtn) {
+      clearBtn.classList.toggle('hidden', totalCount <= 0);
+    }
 
+    const emptyCard = document.getElementById('tray-empty-card');
+    const drawerEl = document.getElementById('cart-drawer');
     const container = document.getElementById('cart-items-list');
     const placeBtn = document.getElementById('btn-place-order');
     const ctaLabelEl = document.getElementById('btn-checkout-cta');
@@ -1481,12 +1530,9 @@
     }
 
     if (!ui.cart.length) {
-      container.innerHTML = `
-        <div class="cart-empty">
-          <div class="cart-empty-title">Your tray is empty</div>
-          <div class="cart-empty-sub">Tap "+ Add" on any Pure Veg or Cheese Frankie.</div>
-        </div>
-      `;
+      if (emptyCard) emptyCard.classList.remove('hidden');
+      if (drawerEl) drawerEl.classList.add('hidden');
+      if (container) container.innerHTML = '';
       document.getElementById('cart-subtotal').textContent = '₹0';
       document.getElementById('cart-gst').textContent = '₹0';
       document.getElementById('cart-total').textContent = '₹0';
@@ -1495,6 +1541,9 @@
       mobileBar.classList.add('hidden');
       return;
     }
+
+    if (emptyCard) emptyCard.classList.add('hidden');
+    if (drawerEl) drawerEl.classList.remove('hidden');
 
     let subtotal = 0;
     container.innerHTML = ui.cart
@@ -1571,6 +1620,8 @@
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>`;
   }
 
+  let trackerLoadingOrderNum = 0;
+
   function renderTrackView() {
     const chipsBar = document.getElementById('recent-tokens-bar');
     const knownNums = Array.from(new Set([...(ui.savedOrderNums || []), ...(myOrders || []).map((o) => o.order_number)])).slice(0, 6);
@@ -1585,6 +1636,21 @@
       : '';
 
     const container = document.getElementById('tracker-stage-container');
+    if (trackerLoadingOrderNum && (!trackedOrder || Number(trackedOrder.order_number) !== Number(trackerLoadingOrderNum))) {
+      container.innerHTML = `
+        <div class="tracker-card fs-tracker-loading-card" role="status" aria-live="polite">
+          <div class="fs-tracker-loading-spin" aria-hidden="true"></div>
+          <div class="fs-tracker-loading-title">Loading Live Order #${trackerLoadingOrderNum}</div>
+          <div class="fs-tracker-loading-sub">Syncing real-time kitchen status...</div>
+          <div class="fs-tracker-loading-bars">
+            <div class="fs-skel-block fs-skel-line-lg" style="margin:0 auto;"></div>
+            <div class="fs-skel-block fs-skel-line-sm" style="margin:0 auto;"></div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
     if (!trackedOrder) {
       if (knownNums.length) {
         fetchTrackOrder(knownNums[0], { silent: true });
@@ -1715,6 +1781,7 @@
                 ? `<button type="button" class="btn-cancel-order js-cancel-track-order" data-order="${trackedOrder.order_number}">Cancel Order</button>`
                 : ''
             }
+            <button type="button" class="btn-feedback-mini js-open-order-feedback" data-order="${trackedOrder.order_number}">★ Feedback</button>
           </div>
         </div>
 
@@ -1789,6 +1856,7 @@
                   ? `<button type="button" class="btn-cancel-order js-cancel-order-card" data-order="${o.order_number}">Cancel Order</button>`
                   : ''
               }
+              <button type="button" class="btn-feedback-mini js-open-order-feedback" data-order="${o.order_number}">★ Feedback</button>
             </div>
           </div>
         `;
@@ -1918,8 +1986,14 @@
     return false;
   }
 
-  async function fetchTrackOrder(orderNum, { silent = false } = {}) {
+  async function fetchTrackOrder(orderNum, { silent = false, showCardLoader = false } = {}) {
     if (!silent) showTopLoader();
+    if (!silent || showCardLoader) {
+      trackerLoadingOrderNum = Number(orderNum || 0);
+      if (activeTab === 'track' && (!trackedOrder || Number(trackedOrder.order_number) !== trackerLoadingOrderNum)) {
+        renderTrackView();
+      }
+    }
     try {
       const res = await fetch(`/api/orders/${orderNum}/`);
       if (handleUnauthorizedResponse(res)) return;
@@ -1959,11 +2033,16 @@
         ui.savedOrderNums = [trackedOrder.order_number, ...ui.savedOrderNums].slice(0, 20);
         saveJsonStorage(STORAGE_ORDER_NUMS_KEY, ui.savedOrderNums);
       }
+      trackerLoadingOrderNum = 0;
       renderTrackView();
       if (activeTab === 'orders') renderOrdersView();
     } catch {
       if (!silent) showToast('Could not fetch order status', true);
     } finally {
+      trackerLoadingOrderNum = 0;
+      if (activeTab === 'track' && !trackedOrder) {
+        renderTrackView();
+      }
       if (!silent) hideTopLoader();
     }
   }
@@ -2080,14 +2159,14 @@
     });
 
     document.getElementById('btn-open-account').addEventListener('click', () => switchTab('account'));
-    document.getElementById('btn-header-cart').addEventListener('click', () => {
-      switchTab('menu');
-      document.getElementById('cart-drawer').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
-    document.getElementById('btn-mobile-view-cart').addEventListener('click', () => {
-      document.getElementById('btn-place-order').scrollIntoView({ behavior: 'smooth', block: 'center' });
-      setTimeout(updateMobileCartBarVisibility, 350);
-    });
+    document.getElementById('btn-header-cart').addEventListener('click', () => switchTab('tray'));
+    document.getElementById('btn-mobile-view-cart').addEventListener('click', () => switchTab('tray'));
+    const trayBackBtn = document.getElementById('btn-tray-back');
+    if (trayBackBtn) trayBackBtn.addEventListener('click', () => switchTab('menu'));
+    const trayAddMoreBtn = document.getElementById('btn-tray-add-more');
+    if (trayAddMoreBtn) trayAddMoreBtn.addEventListener('click', () => switchTab('menu'));
+    const trayBrowseMenuBtn = document.getElementById('btn-tray-browse-menu');
+    if (trayBrowseMenuBtn) trayBrowseMenuBtn.addEventListener('click', () => switchTab('menu'));
 
     // Service Folder Tabs
     document.querySelectorAll('.service-tab').forEach((tab) => {
@@ -2103,7 +2182,7 @@
           document.querySelectorAll('.order-type-btn').forEach((b) =>
             b.classList.toggle('active', b.dataset.type === 'Dine-In / Stall')
           );
-          document.getElementById('cart-drawer').scrollIntoView({ behavior: 'smooth', block: 'start' });
+          switchTab('tray');
           showToast('Order tray set to Dine-In / Stall');
         } else if (svc === 'track') {
           document.querySelectorAll('.service-tab').forEach((t) => t.classList.toggle('active', t === tab));
@@ -2253,16 +2332,13 @@
 
     async function submitCustomerOrder(paymentMethod, busyBtnEl) {
       if (payCheckoutState.submitting || !ui.cart.length) return;
-      const ctx = payCheckoutState.pendingOrderPayload || {
-        custName: document.getElementById('cust-name').value.trim(),
-        phone: document.getElementById('cust-phone').value.trim(),
-        note: document.getElementById('cust-note').value.trim(),
-        orderType: ui.orderType,
-      };
-      if (!ctx.custName) {
-        closeModal('modal-checkout-payment');
-        showToast('Please enter your name for your order token!', true);
-        document.getElementById('cust-name').focus();
+      const ctx = payCheckoutState.pendingOrderPayload || validateCustomerOrderInputs();
+      if (!ctx.custName || String(ctx.phone || '').replace(/\D+/g, '').length < 10) {
+        switchTab('tray');
+        const msg = !ctx.custName ? 'Please enter your name for your order token!' : 'Please enter a valid 10-digit phone number!';
+        showToast(msg, true);
+        const focusEl = !ctx.custName ? document.getElementById('cust-name') : document.getElementById('cust-phone');
+        if (focusEl) focusEl.focus();
         return;
       }
 
@@ -2316,8 +2392,10 @@
         saveJsonStorage(STORAGE_ORDER_NUMS_KEY, ui.savedOrderNums);
 
         myOrders = [data.order, ...(myOrders || []).filter((o) => o.order_number !== data.order.order_number)];
-        closeModal('modal-checkout-payment');
         renderAll();
+        if (activeTab === 'payment' || activeTab === 'tray') {
+          switchTab('track');
+        }
         showReceiptModal(data.order);
         if (ui.settings.alerts && typeof navigator.vibrate === 'function') {
           try {
@@ -2359,7 +2437,7 @@
         if (custEl && ctx.custName) custEl.textContent = ctx.phone ? `${ctx.custName} • ${ctx.phone}` : ctx.custName;
         if (totalEl) totalEl.textContent = `₹${totals.total}`;
         renderGatewayStep(gwMode);
-        openModal('modal-checkout-payment');
+        switchTab('payment');
         return;
       }
 
@@ -2396,7 +2474,7 @@
         handler: (response) => {
           const pid = response && response.razorpay_payment_id ? ` • ${response.razorpay_payment_id}` : '';
           const label = isCards
-            ? `Card (${payCheckoutState.cardType}${pid})`
+            ? `Card (Credit / Debit Card${pid})`
             : `Razorpay (${response && response.razorpay_payment_id ? response.razorpay_payment_id : 'Paid'})`;
           submitCustomerOrder(label, busyBtn);
         },
@@ -2432,12 +2510,13 @@
       openCheckoutPaymentModal();
     });
 
-    // Checkout Payment Modal Navigation & Handlers
+    // Checkout Payment Page Navigation & Handlers
     const backPayBtn = document.getElementById('btn-pay-modal-back');
     if (backPayBtn) {
       backPayBtn.addEventListener('click', () => {
         if (payCheckoutState.step === 'upi') setPaymentModalStep('online');
-        else if (payCheckoutState.step === 'gateway' && payCheckoutState.gwMode === 'razorpay') setPaymentModalStep('online');
+        else if (payCheckoutState.step === 'gateway') setPaymentModalStep(payCheckoutState.gwMode === 'razorpay' ? 'online' : 'main');
+        else if (payCheckoutState.step === 'main') switchTab('tray');
         else setPaymentModalStep('main');
       });
     }
@@ -2457,12 +2536,12 @@
     const cardsChoiceBtn = document.getElementById('btn-pay-choice-cards');
     if (cardsChoiceBtn) {
       cardsChoiceBtn.addEventListener('click', () => {
-        renderGatewayStep('cards');
+        launchRazorpayCheckoutOrPreview('cards', cardsChoiceBtn);
       });
     }
 
     // Selecting Google Pay / Paytm / PhonePe / Razorpay / Other UPI directly proceeds to payment
-    document.querySelectorAll('#modal-checkout-payment [data-online-app]').forEach((btn) => {
+    document.querySelectorAll('#view-payment [data-online-app]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const appKey = btn.dataset.onlineApp;
         if (appKey === 'razorpay') {
@@ -2515,19 +2594,12 @@
       });
     }
 
-    document.querySelectorAll('#pay-card-type-grid .pay-card-pill').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        payCheckoutState.cardType = btn.dataset.cardType || 'Credit / Debit Card';
-        renderGatewayStep('cards');
-      });
-    });
-
     const gwSubmitBtn = document.getElementById('btn-pay-gw-submit');
     if (gwSubmitBtn) {
       gwSubmitBtn.addEventListener('click', () => {
         const keyId = String(paymentConfig.razorpayKeyId || '').trim();
         const isCards = payCheckoutState.gwMode === 'cards';
-        const fallbackMethod = isCards ? `Card (${payCheckoutState.cardType})` : 'Razorpay (Online)';
+        const fallbackMethod = isCards ? 'Card (Credit / Debit Card)' : 'Razorpay (Online)';
         if (!keyId) {
           submitCustomerOrder(fallbackMethod, gwSubmitBtn);
         } else {
@@ -2564,7 +2636,6 @@
       syncSettingsUI();
       openModal('modal-app-settings');
     });
-    document.getElementById('btn-browse-past-orders').addEventListener('click', () => switchTab('orders'));
 
     // Live Location Header & Modal Controls
     function openLocationModal() {
@@ -2745,18 +2816,86 @@
         .map(
           (f) => `
           <div class="fb-history-item">
-            <div style="font-weight:800;color:#d97706;">${'★'.repeat(f.rating)}${'☆'.repeat(5 - f.rating)} <span style="font-weight:600;color:#7c6858;font-size:11px;margin-left:6px;">${escapeHtml(f.date || '')}</span></div>
-            <div style="margin-top:3px;">${escapeHtml(f.comment || 'No comment added')}</div>
+            <div class="fb-history-head">
+              <span style="font-weight:800;color:#d97706;">${'★'.repeat(f.rating)}${'☆'.repeat(5 - f.rating)}</span>
+              <span style="font-weight:600;color:#7c6858;font-size:11px;">${escapeHtml(f.date || '')}</span>
+              ${f.order_number ? `<span class="fb-token-pill">Token #${Number(f.order_number)}</span>` : ''}
+              <span class="fb-sync-pill ${f.synced ? 'is-synced' : ''}">${f.synced ? '✓ Sent to POS' : 'Saved locally'}</span>
+            </div>
+            <div style="margin-top:4px;">${escapeHtml(f.comment || 'No comment added')}</div>
           </div>
         `
         )
         .join('');
     }
 
-    document.getElementById('row-more-your-feedback').addEventListener('click', () => {
-      document.getElementById('feedback-modal-title').textContent = 'Send Feedback';
+    async function postFeedbackToServer(entry) {
+      try {
+        const res = await fetch('/api/feedback/', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': getCookie('csrftoken'),
+          },
+          body: JSON.stringify({
+            client_feedback_id: entry.id,
+            rating: entry.rating,
+            comment: entry.comment,
+            customer_name: entry.customer_name || ui.profile.name || (currentUser && currentUser.name) || 'Customer',
+            customer_phone: entry.customer_phone || ui.profile.phone || '',
+            order_number: entry.order_number || null,
+            source: window.FrankieAndroidBridge ? 'Android App' : 'Customer Web App',
+            date_label: entry.date_label || '',
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok && data.synced !== false) {
+          const hit = (ui.feedbackList || []).find((x) => x.id === entry.id);
+          if (hit) {
+            hit.synced = true;
+            saveJsonStorage(STORAGE_FEEDBACK_KEY, ui.feedbackList);
+            renderFeedbackHistory();
+          }
+          return true;
+        }
+      } catch {
+        // Keep local entry queued for retry when online
+      }
+      return false;
+    }
+
+    async function syncUnsentFeedbackQueue() {
+      const pending = (ui.feedbackList || []).filter((f) => f && f.id && f.synced === false);
+      for (let i = 0; i < pending.length; i += 1) {
+        await postFeedbackToServer(pending[i]);
+      }
+    }
+
+    window.addEventListener('online', () => {
+      syncUnsentFeedbackQueue();
+    });
+    setTimeout(syncUnsentFeedbackQueue, 1200);
+
+    function openFeedbackModal(orderCtx = null) {
+      ui.fbOrderContext = orderCtx && Number(orderCtx.order_number) > 0
+        ? {
+            order_number: Number(orderCtx.order_number),
+            customer_name: orderCtx.customer_name || '',
+            customer_phone: orderCtx.customer_phone || '',
+          }
+        : null;
+      const titleEl = document.getElementById('feedback-modal-title');
+      if (titleEl) {
+        titleEl.textContent = ui.fbOrderContext
+          ? `Feedback • Token #${ui.fbOrderContext.order_number}`
+          : 'Send Feedback';
+      }
       renderFeedbackHistory();
       openModal('modal-feedback');
+    }
+
+    document.getElementById('row-more-your-feedback').addEventListener('click', () => {
+      openFeedbackModal(null);
     });
     document.querySelectorAll('.fb-star-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2766,21 +2905,32 @@
         });
       });
     });
-    document.getElementById('form-feedback').addEventListener('submit', (e) => {
+    document.getElementById('form-feedback').addEventListener('submit', async (e) => {
       e.preventDefault();
       const comment = document.getElementById('fb-comment-input').value.trim();
+      const ctxOrd = ui.fbOrderContext || (myOrders || [])[0] || trackedOrder || null;
+      const ordNum = ctxOrd && Number(ctxOrd.order_number) > 0 ? Number(ctxOrd.order_number) : null;
+      const now = new Date();
       const entry = {
+        id: `fb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         rating: ui.fbRating || 5,
         comment: comment || 'Great Frankie & fast service!',
-        date: new Date().toLocaleDateString(),
+        date: now.toLocaleDateString(),
+        date_label: now.toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
+        customer_name: (ctxOrd && ctxOrd.customer_name) || ui.profile.name || (currentUser && currentUser.name) || 'Customer',
+        customer_phone: (ctxOrd && ctxOrd.customer_phone) || ui.profile.phone || '',
+        order_number: ordNum,
+        synced: false,
       };
+      ui.fbOrderContext = null;
       ui.feedbackList = [entry, ...(ui.feedbackList || [])].slice(0, 15);
       saveJsonStorage(STORAGE_FEEDBACK_KEY, ui.feedbackList);
       document.getElementById('fb-comment-input').value = '';
       renderFeedbackHistory();
       renderAccountView();
       closeModal('modal-feedback');
-      showToast('Thank you for your feedback!');
+      const syncedNow = await postFeedbackToServer(entry);
+      showToast(syncedNow ? 'Thank you! Feedback sent to Frankie Station!' : 'Thank you! Feedback saved & will sync when online.');
     });
 
     document.getElementById('row-more-about').addEventListener('click', () => openModal('modal-about'));
@@ -2952,18 +3102,21 @@
     });
 
     // Receipt Modal Buttons
-    document.getElementById('btn-receipt-track').addEventListener('click', () => {
-      closeModal('modal-receipt');
-      if (ui.lastReceiptOrder) {
-        trackedOrder = ui.lastReceiptOrder;
-        try {
-          localStorage.setItem(STORAGE_TRACKED_NUM_KEY, String(trackedOrder.order_number));
-        } catch {
-          // Ignore storage error
+    const receiptOrdersBtn = document.getElementById('btn-receipt-orders');
+    if (receiptOrdersBtn) {
+      receiptOrdersBtn.addEventListener('click', () => {
+        closeModal('modal-receipt');
+        if (ui.lastReceiptOrder) {
+          trackedOrder = ui.lastReceiptOrder;
+          try {
+            localStorage.setItem(STORAGE_TRACKED_NUM_KEY, String(trackedOrder.order_number));
+          } catch {
+            // Ignore storage error
+          }
         }
-        switchTab('track');
-      }
-    });
+        switchTab('orders');
+      });
+    }
 
     // Track Search & Orders Search
     document.getElementById('form-track-lookup').addEventListener('submit', (e) => {
@@ -2996,10 +3149,7 @@
     }
     const enderTrayBtn = document.getElementById('btn-ender-view-tray');
     if (enderTrayBtn) {
-      enderTrayBtn.addEventListener('click', () => {
-        const drawer = document.getElementById('cart-drawer');
-        if (drawer) drawer.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
+      enderTrayBtn.addEventListener('click', () => switchTab('tray'));
     }
     const ordersEnderMenuBtn = document.getElementById('btn-orders-ender-menu');
     if (ordersEnderMenuBtn) {
@@ -3092,6 +3242,16 @@
         if (ord) showReceiptModal(ord);
         return;
       }
+      const fbOrdBtn = target.closest('.js-open-order-feedback');
+      if (fbOrdBtn) {
+        const ordNum = Number(fbOrdBtn.dataset.order || 0);
+        const ord =
+          (trackedOrder && Number(trackedOrder.order_number) === ordNum ? trackedOrder : null) ||
+          myOrders.find((o) => Number(o.order_number) === ordNum) ||
+          { order_number: ordNum };
+        openFeedbackModal(ord);
+        return;
+      }
       const reord = target.closest('.js-reorder-card');
       if (reord) {
         const ord = myOrders.find((o) => o.order_number === Number(reord.dataset.order));
@@ -3101,7 +3261,7 @@
               addItemToCart(it.menu_item_id, it.quantity, it.spice_level || 'Medium', it.custom_note || '');
             }
           });
-          switchTab('menu');
+          switchTab('tray');
           showToast(`Added items from Order #${ord.order_number} to tray!`);
         }
         return;
@@ -3117,7 +3277,7 @@
               addItemToCart(it.menu_item_id, it.quantity, it.spice_level || 'Medium', it.custom_note || '');
             }
           });
-          switchTab('menu');
+          switchTab('tray');
           showToast(`Added items from Order #${ord.order_number} to tray!`);
         }
         return;
@@ -3262,13 +3422,58 @@
     if (!ui.profile.email && ui.currentUser.email) ui.profile.email = ui.currentUser.email;
   }
 
-  // Keep user on same tab ONLY on an in-session page reload; fresh app open always starts on Menu
+  // Keep user on same tab ONLY on an in-session page reload; fresh app open always starts on Menu unless deep-linked
+  function extractDeepLinkOrderNumber(rawUrlLike) {
+    const src = String(rawUrlLike || '');
+    const mPath = src.match(/\/(?:orders\/(\d+)\/track|track\/(\d+))/i);
+    if (mPath) return Number(mPath[1] || mPath[2]);
+    const qIdx = src.indexOf('?');
+    if (qIdx !== -1) {
+      try {
+        const sp = new URLSearchParams(src.slice(qIdx));
+        const qVal = sp.get('track') || sp.get('order');
+        if (qVal && /^\d+$/.test(qVal.trim())) return Number(qVal.trim());
+      } catch {
+        // Ignore query parse error
+      }
+    }
+    return 0;
+  }
+
+  let deepLinkOrderNum = extractDeepLinkOrderNumber(window.location.pathname + window.location.search);
+  if (!deepLinkOrderNum) {
+    try {
+      const pendingDeepLink = sessionStorage.getItem('fs_pending_deep_link') || '';
+      if (pendingDeepLink) {
+        deepLinkOrderNum = extractDeepLinkOrderNumber(pendingDeepLink);
+        sessionStorage.removeItem('fs_pending_deep_link');
+      }
+    } catch {
+      // Ignore storage error
+    }
+  } else {
+    try {
+      sessionStorage.removeItem('fs_pending_deep_link');
+    } catch {
+      // Ignore storage error
+    }
+  }
+
   const pathnameNow = String(window.location.pathname || '/');
   const explicitRoute =
+    Boolean(deepLinkOrderNum) ||
     pathnameNow.startsWith('/track') ||
     pathnameNow.startsWith('/orders') ||
     pathnameNow.startsWith('/account');
-  if (!explicitRoute) {
+  if (deepLinkOrderNum) {
+    activeTab = 'track';
+    if (!trackedOrder || Number(trackedOrder.order_number) !== Number(deepLinkOrderNum)) {
+      const matchLocal = (myOrders || []).find(
+        (o) => Number(o.order_number) === Number(deepLinkOrderNum) || Number(o.provisional_number) === Number(deepLinkOrderNum)
+      );
+      trackedOrder = matchLocal || null;
+    }
+  } else if (!explicitRoute) {
     const navEntries =
       window.performance && typeof window.performance.getEntriesByType === 'function'
         ? window.performance.getEntriesByType('navigation')
@@ -3281,8 +3486,10 @@
     if (isReload) {
       try {
         const savedTab = sessionStorage.getItem(SESSION_ACTIVE_TAB_KEY);
-        if (savedTab && ['menu', 'track', 'orders', 'account', 'profile'].includes(savedTab)) {
+        if (savedTab && ['menu', 'tray', 'track', 'orders', 'account', 'profile'].includes(savedTab)) {
           activeTab = savedTab;
+        } else if (savedTab === 'payment') {
+          activeTab = ui.cart && ui.cart.length ? 'tray' : 'menu';
         }
       } catch {
         // Ignore storage error
@@ -3296,7 +3503,7 @@
       }
     }
   }
-  if (!trackedOrder) {
+  if (!deepLinkOrderNum && !trackedOrder) {
     try {
       const savedTracked = Number(localStorage.getItem(STORAGE_TRACKED_NUM_KEY) || 0);
       if (savedTracked) {
@@ -3310,14 +3517,66 @@
     }
   }
 
+  let bootDeepLinkHandledAt = 0;
+  let activeDeepLinkToken = 0;
+
+  async function openDeepLinkTracker(orderNum, { isBoot = false } = {}) {
+    const num = Number(orderNum || 0);
+    if (!num) {
+      switchTab('track');
+      if (isBoot) hideAppLoader();
+      return;
+    }
+
+    const token = ++activeDeepLinkToken;
+    showAppLoader(`Opening Live Tracker for Order #${num}...`, 'Live Order Tracker');
+    const inp = document.getElementById('track-order-input');
+    if (inp) inp.value = String(num);
+
+    if (!trackedOrder || Number(trackedOrder.order_number) !== num) {
+      trackedOrder = null;
+    }
+    trackerLoadingOrderNum = num;
+    switchTab('track', { skipTrackFetch: true });
+
+    const minDelay = new Promise((resolve) => setTimeout(resolve, 220));
+    const maxCap = new Promise((resolve) => setTimeout(resolve, 3500));
+    await Promise.all([
+      Promise.race([fetchTrackOrder(num, { showCardLoader: true }), maxCap]),
+      minDelay,
+    ]);
+    if (token === activeDeepLinkToken) {
+      hideAppLoader(true);
+    }
+  }
+
+  window.openOrderTrackerFromLink = function (orderNum) {
+    const num = Number(orderNum || 0);
+    if (
+      num &&
+      bootDeepLinkHandledAt &&
+      Date.now() - bootDeepLinkHandledAt < 1800 &&
+      Number(deepLinkOrderNum) === num &&
+      activeTab === 'track'
+    ) {
+      return;
+    }
+    openDeepLinkTracker(num, { isBoot: false });
+  };
+
   applyTheme(ui.theme, false);
   syncProfileToCheckout();
   syncSettingsUI();
   renderLocationUI();
   renderAll();
-  switchTab(activeTab || 'menu');
+  switchTab(activeTab || 'menu', { skipTrackFetch: Boolean(deepLinkOrderNum) });
   bindEvents();
   startMicroAnimations();
   startLiveCustomerPolling();
-  hideAppLoader();
+  if (deepLinkOrderNum) {
+    bootDeepLinkHandledAt = Date.now();
+    openDeepLinkTracker(deepLinkOrderNum, { isBoot: true });
+  } else {
+    hideAppLoader();
+  }
 })();

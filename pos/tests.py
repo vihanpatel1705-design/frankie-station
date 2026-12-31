@@ -1,4 +1,6 @@
 import json
+import os
+import sys
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -6,7 +8,7 @@ from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 
 from pos.firebase_auth import FirebaseTokenError
-from pos.models import FrankieVariety, Ingredient, Order, RecipeItem, StaffProfile, StationMeta, StockLog
+from pos.models import CustomerFeedback, FrankieVariety, Ingredient, Order, RecipeItem, StaffProfile, StationMeta, StockLog
 from pos.seed import seed_demo_data
 from pos.views import build_state_payload
 
@@ -1083,6 +1085,64 @@ class PaymentsReportTests(TestCase):
             self.assertContains(page_res, 'data-tab="payments"')
             self.assertContains(page_res, 'id="view-payments"')
             self.assertContains(page_res, 'id="tray-payment-pills"')
+            self.assertContains(page_res, 'Cash on Delivery')
+            self.assertContains(page_res, 'Online Payments')
+            self.assertContains(page_res, 'id="tray-online-apps-panel"')
+            self.assertContains(page_res, 'Google Pay')
+            self.assertContains(page_res, 'Paytm')
+            self.assertContains(page_res, 'PhonePe')
+            self.assertContains(page_res, 'Other UPI App')
+            self.assertNotContains(page_res, 'data-pos-app-method="Razorpay (Online)"')
+            self.assertNotContains(page_res, 'data-pos-pay="Card (POS)"')
+            self.assertContains(page_res, 'id="var-search-dropdown"')
+            self.assertContains(page_res, 'id="inv-search-dropdown"')
+            self.assertContains(page_res, 'id="btn-var-search-clear"')
+            self.assertContains(page_res, 'id="btn-inv-search-clear"')
+
+        css_path = os.path.join(os.path.dirname(__file__), 'static', 'pos', 'css', 'styles.css')
+        with open(css_path, 'r', encoding='utf-8') as f:
+            css_src = f.read()
+        self.assertIn('body > :not(#modal-receipt)', css_src)
+        self.assertIn('page-break-inside: avoid', css_src)
+        self.assertIn('max-width: 100% !important', css_src)
+        self.assertIn('min-height: 230mm !important', css_src)
+        self.assertIn('#1e293b !important', css_src)
+        self.assertIn("html[data-theme='beige'] .order-type-btn.active", css_src)
+        self.assertIn('.receipt-type-tag', css_src)
+        self.assertIn('receipt-logo-badge', css_src)
+        self.assertNotIn('visibility: hidden;\n  }\n\n  #modal-receipt', css_src)
+
+        for cli in (self.admin_client, self.cashier_client):
+            p = cli.get('/').content.decode('utf-8')
+            self.assertIn('id="modal-low-stock-alert"', p)
+            self.assertIn('id="low-stock-popup-body"', p)
+            self.assertIn('id="btn-low-stock-ok"', p)
+            self.assertIn('id="tray-customer-phone"', p)
+            self.assertIn('Customer Name *', p)
+            self.assertIn('Phone Number *', p)
+            self.assertIn('id="tray-table-note"', p)
+            self.assertIn('Table # / Pickup Number *', p)
+            self.assertIn('id="modal-tray-customize"', p)
+            self.assertIn('id="tray-upi-qr-card"', p)
+            self.assertIn('id="tray-upi-qr-svg"', p)
+            self.assertIn('id="btn-expand-upi-qr"', p)
+            self.assertIn('id="modal-pos-upi-qr"', p)
+            self.assertIn('upi_qr.js', p)
+
+        with patch.dict(os.environ, {'SHOP_UPI_ID': 'frankie@okicici', 'SHOP_UPI_NAME': 'Frankie Station'}):
+            st_upi = self.cashier_client.get('/api/state/').json()['state']
+        self.assertEqual(st_upi.get('upi_config'), {'upi_id': 'frankie@okicici', 'upi_name': 'Frankie Station'})
+
+        js_path = os.path.join(os.path.dirname(__file__), 'static', 'pos', 'js', 'app.js')
+        with open(js_path, 'r', encoding='utf-8') as f:
+            js_src = f.read()
+        self.assertNotIn('receipt-status-tag', js_src)
+        self.assertNotIn('receipt-source-tag', js_src)
+        self.assertIn('receipt-type-tag', js_src)
+        self.assertIn('Please enter the customer name!', js_src)
+        self.assertIn('Please enter the table or pickup number!', js_src)
+        self.assertIn('syncAutoTableNote', js_src)
+        self.assertIn('renderPosUpiQr', js_src)
 
         cvf = FrankieVariety.objects.get(name='Classic Veg Aloo Frankie')
         spf = FrankieVariety.objects.get(name='Schezwan Paneer Frankie')
@@ -1168,3 +1228,638 @@ class PaymentsReportTests(TestCase):
             self.assertIn('Aarav Card', xml_txt)
             self.assertIn('Meera GPay', xml_txt)
             self.assertIn('Kabir COD', xml_txt)
+
+    def test_sauces_and_chutneys_use_kg_and_deduct_cleanly(self):
+        sauces = list(Ingredient.objects.filter(category='Sauces & Chutneys').order_by('display_order'))
+        self.assertEqual(
+            [(s.name, s.unit) for s in sauces],
+            [
+                ('Eggless Garlic Mayo', 'kg'),
+                ('Mint Coriander Chutney', 'kg'),
+                ('Spicy Schezwan Sauce', 'kg'),
+            ],
+        )
+        mayo = Ingredient.objects.get(name='Eggless Garlic Mayo')
+        chutney = Ingredient.objects.get(name='Mint Coriander Chutney')
+        schezwan = Ingredient.objects.get(name='Spicy Schezwan Sauce')
+        self.assertAlmostEqual(mayo.current_stock, 1.335, places=4)
+        self.assertAlmostEqual(mayo.cost_per_unit, 280.0, places=2)
+        self.assertAlmostEqual(chutney.target_stock, 1.6, places=4)
+        self.assertAlmostEqual(schezwan.min_alert, 0.3, places=4)
+
+        aloo = FrankieVariety.objects.get(name='Classic Veg Aloo Frankie')
+        aloo_bom = {ri.ingredient.name: ri.quantity for ri in aloo.recipe_items.all()}
+        self.assertAlmostEqual(aloo_bom['Eggless Garlic Mayo'], 0.015, places=4)
+        self.assertAlmostEqual(aloo_bom['Mint Coriander Chutney'], 0.02, places=4)
+
+        # Verify exact Decimal capacity (0.045 // 0.015 == 3, avoiding binary-float // 2 bug)
+        from pos.models import calc_can_make
+        self.assertEqual(calc_can_make(0.045, 0.015), 3)
+
+        # Place 2 Classic Veg Aloo Frankies -> deducts 0.03 kg mayo and 0.04 kg chutney
+        res = self.admin_client.post(
+            '/api/orders/place/',
+            data=json.dumps({
+                'items': [{'variety_id': aloo.id, 'quantity': 2}],
+                'order_type': 'Takeaway / Parcel',
+                'customer_note': 'Sauce KG Check',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(res.status_code, 200)
+        mayo.refresh_from_db()
+        chutney.refresh_from_db()
+        self.assertAlmostEqual(mayo.current_stock, 1.305, places=4)
+        self.assertAlmostEqual(chutney.current_stock, 1.06, places=4)
+
+        # Verify migration converts legacy ml sauces, recipes, and deducted_payload to kg
+        import importlib
+        mig_mod = importlib.import_module('pos.migrations.0008_sauces_chutneys_kg')
+        from django.apps import apps
+        mayo.unit = 'ml'
+        mayo.current_stock = 2259.0
+        mayo.target_stock = 2500.0
+        mayo.min_alert = 300.0
+        mayo.cost_per_unit = 0.28
+        mayo.save()
+        ri = RecipeItem.objects.get(frankie=aloo, ingredient=mayo)
+        ri.quantity = 15.0
+        ri.save()
+        ord_obj = Order.objects.get(order_number=res.json()['order']['order_number'])
+        ord_obj.deducted_payload = {str(mayo.id): 30.0}
+        ord_obj.save()
+
+        # Simulate only mayo in ml by skipping chutney/schezwan (already kg)
+        mig_mod.convert_sauces_and_chutneys_to_kg(apps, None)
+        mayo.refresh_from_db()
+        ri.refresh_from_db()
+        ord_obj.refresh_from_db()
+        self.assertEqual(mayo.unit, 'kg')
+        self.assertAlmostEqual(mayo.current_stock, 2.259, places=4)
+        self.assertAlmostEqual(mayo.target_stock, 2.5, places=4)
+        self.assertAlmostEqual(mayo.min_alert, 0.3, places=4)
+        self.assertAlmostEqual(mayo.cost_per_unit, 280.0, places=2)
+        self.assertAlmostEqual(ri.quantity, 0.015, places=4)
+        self.assertAlmostEqual(ord_obj.deducted_payload[str(mayo.id)], 0.03, places=4)
+
+    def test_got_it_whatsapp_confirmation_for_admin_and_cashier(self):
+        from .whatsapp_service import build_track_url, build_wa_me_url, extract_indian_mobile
+
+        self.assertEqual(extract_indian_mobile('Vihan Patel • 8780943448'), '918780943448')
+        self.assertEqual(build_track_url(123), 'https://frankie-station-dc4a1.web.app/orders/123/track/')
+
+        sample = {
+            'order_number': 123,
+            'order_type': 'Takeaway / Parcel',
+            'customer_note': 'Vihan Patel • 8780943448',
+            'total': 116,
+            'items': [{'quantity': 1, 'frankie_name': 'Classic Veg Frankie', 'spice_level': 'Medium', 'custom_note': ''}],
+        }
+        wa_url = build_wa_me_url(sample)
+        self.assertTrue(wa_url.startswith('https://wa.me/918780943448?text='))
+        self.assertIn('assures%20you%20that%20you%20will%20get%20the%20best', wa_url)
+        self.assertNotIn('Track', wa_url)
+        self.assertNotIn('%2Ftrack%2F', wa_url)
+
+        admin_client, _ = _create_staff_client('gotit_admin', 'ga@frankiestation.com', 'Vihan Patel', role=StaffProfile.ROLE_ADMIN)
+        cashier_client, _ = _create_staff_client('gotit_cashier', 'gc@frankiestation.com', 'Raj Cashier', role=StaffProfile.ROLE_CASHIER)
+        classic = FrankieVariety.objects.get(name='Classic Veg Frankie')
+
+        p1 = admin_client.post(
+            '/api/orders/place/',
+            data=json.dumps({
+                'order_type': 'Takeaway / Parcel',
+                'customer_note': 'Vihan Patel • 8780943448',
+                'items': [{'variety_id': classic.id, 'quantity': 1}],
+            }),
+            content_type='application/json',
+        ).json()['order']
+        p2 = cashier_client.post(
+            '/api/orders/place/',
+            data=json.dumps({
+                'order_type': 'Takeaway / Parcel',
+                'customer_note': 'Meera Shah • 9898989898',
+                'items': [{'variety_id': classic.id, 'quantity': 1}],
+            }),
+            content_type='application/json',
+        ).json()['order']
+
+        # Both Admin and Cashier clicking Got It keep order at Step 1 (Order Received) without Track button in wa_url
+        with patch.dict(os.environ, {'WHATSAPP_PHONE_NUMBER_ID': '', 'WHATSAPP_ACCESS_TOKEN': ''}):
+            r_adm = admin_client.post(
+                '/api/orders/confirm-got-it/',
+                data=json.dumps({'order_numbers': [p1['order_number']]}),
+                content_type='application/json',
+            )
+            r_csh = cashier_client.post(
+                '/api/orders/confirm-got-it/',
+                data=json.dumps({'order_numbers': [p2['order_number']]}),
+                content_type='application/json',
+            )
+        self.assertEqual(r_adm.status_code, 200)
+        self.assertEqual(r_csh.status_code, 200)
+        self.assertFalse(r_adm.json()['any_auto_sent'])
+        self.assertEqual(r_adm.json()['results'][0]['phone'], '918780943448')
+        self.assertNotIn('Track', r_adm.json()['results'][0]['wa_url'])
+        self.assertEqual(Order.objects.get(order_number=p1['order_number']).tracker_step, 1)
+        self.assertEqual(Order.objects.get(order_number=p2['order_number']).tracker_step, 1)
+
+        # With Meta Cloud API credentials configured -> sends clean text confirmation WITHOUT Track Order button
+        class _DummyResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b'{"messages":[{"id":"wamid.gotit123"}]}'
+
+        captured = []
+
+        def _fake_open(req, timeout=6):
+            captured.append({'url': req.full_url, 'body': json.loads(req.data.decode('utf-8'))})
+            return _DummyResp()
+
+        with patch.dict(
+            os.environ,
+            {
+                'WHATSAPP_PHONE_NUMBER_ID': '5551234',
+                'WHATSAPP_ACCESS_TOKEN': 'tok-xyz',
+                'WHATSAPP_CONFIRM_TEMPLATE_NAME': '',
+                'WHATSAPP_TEMPLATE_NAME': 'frankie_order_confirmed',
+            },
+        ), patch('pos.whatsapp_service.urllib.request.urlopen', side_effect=_fake_open):
+            r_auto = cashier_client.post(
+                '/api/orders/confirm-got-it/',
+                data=json.dumps({'order_numbers': [p2['order_number']]}),
+                content_type='application/json',
+            )
+        self.assertEqual(r_auto.status_code, 200)
+        self.assertTrue(r_auto.json()['any_auto_sent'])
+        self.assertEqual(captured[0]['body']['type'], 'text')
+        self.assertIn('received & confirmed', captured[0]['body']['text']['body'])
+        self.assertNotIn('Track Order', json.dumps(captured[0]['body']))
+        self.assertNotIn('/track/', json.dumps(captured[0]['body']))
+
+        # Optional buttonless WHATSAPP_CONFIRM_TEMPLATE_NAME sends body-only template (NO button component)
+        captured.clear()
+        with patch.dict(
+            os.environ,
+            {
+                'WHATSAPP_PHONE_NUMBER_ID': '5551234',
+                'WHATSAPP_ACCESS_TOKEN': 'tok-xyz',
+                'WHATSAPP_CONFIRM_TEMPLATE_NAME': 'frankie_order_received_only',
+                'WHATSAPP_TEMPLATE_LANG': 'en',
+            },
+        ), patch('pos.whatsapp_service.urllib.request.urlopen', side_effect=_fake_open):
+            r_tpl = admin_client.post(
+                '/api/orders/confirm-got-it/',
+                data=json.dumps({'order_numbers': [p1['order_number']]}),
+                content_type='application/json',
+            )
+        self.assertEqual(r_tpl.status_code, 200)
+        self.assertTrue(r_tpl.json()['any_auto_sent'])
+        self.assertEqual(captured[0]['body']['to'], '918780943448')
+        self.assertEqual(captured[0]['body']['type'], 'template')
+        self.assertEqual(captured[0]['body']['template']['name'], 'frankie_order_received_only')
+        self.assertEqual(len(captured[0]['body']['template']['components']), 1)
+        self.assertNotIn('Track Order', json.dumps(captured[0]['body']))
+        self.assertNotIn('/track/', json.dumps(captured[0]['body']))
+
+        # Calling Got It a second time (e.g. second open tab) MUST NOT send a duplicate WhatsApp message!
+        captured.clear()
+        with patch.dict(
+            os.environ,
+            {
+                'WHATSAPP_PHONE_NUMBER_ID': '5551234',
+                'WHATSAPP_ACCESS_TOKEN': 'tok-xyz',
+                'WHATSAPP_CONFIRM_TEMPLATE_NAME': '',
+            },
+        ), patch('pos.whatsapp_service.urllib.request.urlopen', side_effect=_fake_open):
+            r_dup = cashier_client.post(
+                '/api/orders/confirm-got-it/',
+                data=json.dumps({'order_numbers': [p1['order_number']]}),
+                content_type='application/json',
+            )
+        self.assertEqual(r_dup.status_code, 200)
+        self.assertTrue(r_dup.json()['any_auto_sent'])
+        self.assertTrue(r_dup.json()['results'][0].get('already_sent'))
+        self.assertEqual(len(captured), 0)
+
+        # Auto-dispatch on Customer App order arrival sends once without Track button, and Got It skips duplicate!
+        from .whatsapp_service import dispatch_customer_app_confirmation_sync
+
+        p_app = admin_client.post(
+            '/api/orders/place/',
+            data=json.dumps({
+                'order_type': 'Takeaway / Parcel',
+                'customer_note': 'Karan • 8780943448',
+                'items': [{'variety_id': classic.id, 'quantity': 1}],
+            }),
+            content_type='application/json',
+        ).json()['order']
+        captured.clear()
+        with patch.dict(
+            os.environ,
+            {
+                'WHATSAPP_PHONE_NUMBER_ID': '5551234',
+                'WHATSAPP_ACCESS_TOKEN': 'tok-xyz',
+                'WHATSAPP_CONFIRM_TEMPLATE_NAME': '',
+            },
+        ), patch('pos.whatsapp_service.urllib.request.urlopen', side_effect=_fake_open):
+            auto_res = dispatch_customer_app_confirmation_sync(p_app['order_number'])
+            r_gotit_after_auto = admin_client.post(
+                '/api/orders/confirm-got-it/',
+                data=json.dumps({'order_numbers': [p_app['order_number']]}),
+                content_type='application/json',
+            )
+        self.assertTrue(auto_res['sent'])
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0]['body']['type'], 'text')
+        self.assertNotIn('Track Order', json.dumps(captured[0]['body']))
+        self.assertTrue(r_gotit_after_auto.json()['results'][0].get('already_sent'))
+
+        from pos.cloud_sync import _is_web_server_process, start_cloud_watcher_if_enabled
+
+        with patch.object(sys, 'argv', ['manage.py', 'runserver']), patch.dict(os.environ, {'RUN_MAIN': 'true', 'POS_ENABLE_CLOUD_SYNC': 'false'}):
+            self.assertTrue(_is_web_server_process())
+            self.assertFalse(start_cloud_watcher_if_enabled())
+
+        p3 = admin_client.post(
+            '/api/orders/place/',
+            data=json.dumps({
+                'order_type': 'Takeaway / Parcel',
+                'customer_note': 'Error Check • 8780943448',
+                'items': [{'variety_id': classic.id, 'quantity': 1}],
+            }),
+            content_type='application/json',
+        ).json()['order']
+
+        # Meta API error surfaces non-crashing detail without leaking token
+        import io
+        import urllib.error
+
+        fake_http_err = urllib.error.HTTPError(
+            'https://graph.facebook.com',
+            400,
+            'Bad Request',
+            {},
+            io.BytesIO(b'{"error":{"message":"Template name does not exist in English"}}'),
+        )
+        with patch.dict(
+            os.environ,
+            {
+                'WHATSAPP_PHONE_NUMBER_ID': '5551234',
+                'WHATSAPP_ACCESS_TOKEN': 'tok-xyz',
+                'WHATSAPP_CONFIRM_TEMPLATE_NAME': 'missing_tpl',
+            },
+        ), patch('pos.whatsapp_service.urllib.request.urlopen', side_effect=fake_http_err):
+            r_err = admin_client.post(
+                '/api/orders/confirm-got-it/',
+                data=json.dumps({'order_numbers': [p3['order_number']]}),
+                content_type='application/json',
+            )
+        self.assertEqual(r_err.status_code, 200)
+        self.assertFalse(r_err.json()['any_auto_sent'])
+        self.assertIn('Template name does not exist', r_err.json()['results'][0]['detail'])
+
+        # Pending template falls back cleanly to plain text confirmation (NO Track button)
+        fallback_calls = []
+
+        def _fake_pending_then_ok(req, timeout=6):
+            fallback_calls.append(json.loads(req.data.decode('utf-8')))
+            if len(fallback_calls) == 1:
+                raise urllib.error.HTTPError(
+                    'https://graph.facebook.com',
+                    400,
+                    'Bad Request',
+                    {},
+                    io.BytesIO(b'{"error":{"message":"Template name does not exist yet"}}'),
+                )
+            return _DummyResp()
+
+        with patch.dict(
+            os.environ,
+            {
+                'WHATSAPP_PHONE_NUMBER_ID': '5551234',
+                'WHATSAPP_ACCESS_TOKEN': 'tok-xyz',
+                'WHATSAPP_CONFIRM_TEMPLATE_NAME': 'frankie_order_received_only',
+            },
+        ), patch('pos.whatsapp_service.urllib.request.urlopen', side_effect=_fake_pending_then_ok):
+            r_fb = cashier_client.post(
+                '/api/orders/confirm-got-it/',
+                data=json.dumps({'order_numbers': [p3['order_number']]}),
+                content_type='application/json',
+            )
+        self.assertEqual(r_fb.status_code, 200)
+        self.assertTrue(r_fb.json()['any_auto_sent'])
+        self.assertEqual(len(fallback_calls), 2)
+        self.assertEqual(fallback_calls[0]['type'], 'template')
+        self.assertEqual(fallback_calls[1]['type'], 'text')
+        self.assertNotIn('Track Order', json.dumps(fallback_calls[1]))
+
+    def test_cancelled_order_popup_markup_and_got_it_skips_cancelled(self):
+        admin_client, _ = _create_staff_client('can_pop_adm', 'cpa@frankiestation.com', 'Admin', role=StaffProfile.ROLE_ADMIN)
+        cashier_client, _ = _create_staff_client('can_pop_csh', 'cpc@frankiestation.com', 'Cashier', role=StaffProfile.ROLE_CASHIER)
+
+        for cli in (admin_client, cashier_client):
+            page = cli.get('/')
+            self.assertEqual(page.status_code, 200)
+            html = page.content.decode('utf-8')
+            self.assertIn('id="modal-cancelled-order-alert"', html)
+            self.assertIn('id="btn-cancelled-order-ok"', html)
+            self.assertIn('Order Cancelled!', html)
+
+        # Cancelled order is ignored by confirm-got-it (never sends confirmation WhatsApp)
+        classic = FrankieVariety.objects.get(name='Classic Veg Frankie')
+        ord_res = admin_client.post(
+            '/api/orders/place/',
+            data=json.dumps({
+                'order_type': 'Takeaway / Parcel',
+                'customer_note': 'Ria • 9898989898',
+                'items': [{'variety_id': classic.id, 'quantity': 1}],
+            }),
+            content_type='application/json',
+        ).json()['order']
+        admin_client.post(f"/api/orders/{ord_res['order_number']}/cancel/", data='{}', content_type='application/json')
+        got_res = admin_client.post(
+            '/api/orders/confirm-got-it/',
+            data=json.dumps({'order_numbers': [ord_res['order_number']]}),
+            content_type='application/json',
+        )
+        self.assertEqual(got_res.status_code, 200)
+        self.assertEqual(got_res.json()['results'], [])
+
+    def test_counter_receipt_done_whatsapp_pdf_and_no_track_button(self):
+        from unittest.mock import patch
+        from .whatsapp_service import build_wa_me_receipt_url, build_whatsapp_receipt_caption
+
+        admin_client, _ = _create_staff_client('rcpt_adm', 'ra@frankiestation.com', 'Admin', role=StaffProfile.ROLE_ADMIN)
+        cashier_client, _ = _create_staff_client('rcpt_csh', 'rc@frankiestation.com', 'Cashier', role=StaffProfile.ROLE_CASHIER)
+
+        # Verify receipt Done button markup & frontend trigger
+        page = cashier_client.get('/')
+        self.assertEqual(page.status_code, 200)
+        html = page.content.decode('utf-8')
+        self.assertIn('id="btn-receipt-done"', html)
+        self.assertNotIn('id="btn-receipt-done" data-close', html)
+
+        app_js_path = os.path.join(os.path.dirname(__file__), 'static', 'pos', 'js', 'app.js')
+        with open(app_js_path, 'r', encoding='utf-8') as f:
+            js_src = f.read()
+        self.assertIn('/send-receipt-whatsapp/', js_src)
+        self.assertIn('sendWhatsappOnDone: true', js_src)
+
+        classic = FrankieVariety.objects.get(name='Classic Veg Frankie')
+        placed = cashier_client.post(
+            '/api/orders/place/',
+            data=json.dumps({
+                'order_type': 'Takeaway / Parcel',
+                'customer_note': 'Hi • 8780943448 • Table 3',
+                'payment_method': 'UPI (PhonePe)',
+                'items': [{'variety_id': classic.id, 'quantity': 1, 'spice_level': 'Extra Spicy', 'custom_note': 'No Onion'}],
+            }),
+            content_type='application/json',
+        ).json()['order']
+        ord_num = placed['order_number']
+
+        # PDF endpoint returns valid single-page PDF for both Cashier and Admin
+        for cli in (cashier_client, admin_client):
+            pdf_res = cli.get(f'/api/orders/{ord_num}/receipt.pdf')
+            self.assertEqual(pdf_res.status_code, 200)
+            self.assertEqual(pdf_res['Content-Type'], 'application/pdf')
+            self.assertTrue(pdf_res.content.startswith(b'%PDF-'))
+
+        # Anonymous requests cannot fetch PDF or trigger WhatsApp
+        anon = Client()
+        self.assertEqual(anon.get(f'/api/orders/{ord_num}/receipt.pdf').status_code, 401)
+        self.assertEqual(anon.post(f'/api/orders/{ord_num}/send-receipt-whatsapp/', data='{}', content_type='application/json').status_code, 401)
+
+        # Caption and wa.me fallback contain order confirmation & NO Track Order link
+        caption = build_whatsapp_receipt_caption(placed)
+        self.assertIn(f'#{ord_num}', caption)
+        self.assertIn('received & confirmed', caption)
+        self.assertNotIn('Track Order', caption)
+        self.assertNotIn('/track/', caption)
+        self.assertNotIn('track', build_wa_me_receipt_url(placed).lower())
+
+        # Unconfigured Meta API reports clean skipped reason without crashing
+        with patch.dict(os.environ, {'WHATSAPP_PHONE_NUMBER_ID': '', 'WHATSAPP_ACCESS_TOKEN': ''}):
+            r_unconf = cashier_client.post(f'/api/orders/{ord_num}/send-receipt-whatsapp/', data='{}', content_type='application/json')
+        self.assertEqual(r_unconf.status_code, 200)
+        self.assertFalse(r_unconf.json()['result']['sent'])
+        self.assertEqual(r_unconf.json()['result']['reason'], 'whatsapp_api_not_configured')
+
+        # Configured Meta API (even when WHATSAPP_TEMPLATE_NAME='frankie_order_confirmed' is set!):
+        # must upload PDF to /media and send document message WITHOUT Track Order button
+        calls = []
+
+        class _MediaOrMsgResp:
+            def __init__(self, body_dict):
+                self._raw = json.dumps(body_dict).encode('utf-8')
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return self._raw
+
+        def _fake_meta(req, timeout=10):
+            calls.append({'url': req.full_url, 'data': req.data, 'ctype': req.get_header('Content-type') or ''})
+            if req.full_url.endswith('/media'):
+                return _MediaOrMsgResp({'id': 'media-pdf-999'})
+            return _MediaOrMsgResp({'messaging_product': 'whatsapp', 'messages': [{'id': 'wamid.receipt.1'}]})
+
+        with patch.dict(
+            os.environ,
+            {
+                'WHATSAPP_PHONE_NUMBER_ID': '5551234',
+                'WHATSAPP_ACCESS_TOKEN': 'tok-xyz',
+                'WHATSAPP_TEMPLATE_NAME': 'frankie_order_confirmed',
+                'WHATSAPP_RECEIPT_TEMPLATE_NAME': '',
+            },
+        ), patch('pos.whatsapp_service.urllib.request.urlopen', side_effect=_fake_meta):
+            r_sent = cashier_client.post(f'/api/orders/{ord_num}/send-receipt-whatsapp/', data='{}', content_type='application/json')
+
+        self.assertEqual(r_sent.status_code, 200)
+        self.assertTrue(r_sent.json()['result']['sent'])
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(calls[0]['url'].endswith('/5551234/media'))
+        self.assertIn('multipart/form-data', calls[0]['ctype'])
+        self.assertIn(b'%PDF-', calls[0]['data'])
+        self.assertIn(f'Frankie_Station_Receipt_{ord_num}.pdf'.encode('ascii'), calls[0]['data'])
+
+        msg_body = json.loads(calls[1]['data'].decode('utf-8'))
+        self.assertEqual(msg_body['to'], '918780943448')
+        self.assertEqual(msg_body['type'], 'document')
+        self.assertEqual(msg_body['document']['id'], 'media-pdf-999')
+        self.assertEqual(msg_body['document']['filename'], f'Frankie_Station_Receipt_{ord_num}.pdf')
+        self.assertIn(f'#{ord_num}', msg_body['document']['caption'])
+        self.assertNotIn('Track Order', json.dumps(msg_body))
+        self.assertNotIn('/track/', json.dumps(msg_body))
+
+        # Second call for the same order (e.g. another tab) sends ZERO duplicate WhatsApp PDF!
+        ord2 = admin_client.post(
+            '/api/orders/place/',
+            data=json.dumps({
+                'order_type': 'Takeaway / Parcel',
+                'customer_note': 'TplCheck • 8780943448 • Table 5',
+                'payment_method': 'UPI (GPay)',
+                'items': [{'variety_id': classic.id, 'quantity': 1}],
+            }),
+            content_type='application/json',
+        ).json()['order']
+        ord2_num = ord2['order_number']
+
+        calls.clear()
+        with patch.dict(
+            os.environ,
+            {
+                'WHATSAPP_PHONE_NUMBER_ID': '5551234',
+                'WHATSAPP_ACCESS_TOKEN': 'tok-xyz',
+                'WHATSAPP_TEMPLATE_NAME': 'frankie_order_confirmed',
+                'WHATSAPP_RECEIPT_TEMPLATE_NAME': 'frankie_order_receipt',
+                'WHATSAPP_TEMPLATE_LANG': 'en',
+            },
+        ), patch('pos.whatsapp_service.urllib.request.urlopen', side_effect=_fake_meta):
+            r_tpl = cashier_client.post(f'/api/orders/{ord2_num}/send-receipt-whatsapp/', data='{}', content_type='application/json')
+            r_tpl_dup = admin_client.post(f'/api/orders/{ord2_num}/send-receipt-whatsapp/', data='{}', content_type='application/json')
+
+        self.assertEqual(r_tpl.status_code, 200)
+        self.assertTrue(r_tpl.json()['result']['sent'])
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(r_tpl_dup.json()['result'].get('already_sent'))
+        tpl_body = json.loads(calls[1]['data'].decode('utf-8'))
+        self.assertEqual(tpl_body['type'], 'template')
+        self.assertEqual(tpl_body['template']['name'], 'frankie_order_receipt')
+        self.assertEqual(tpl_body['template']['components'][0]['type'], 'header')
+        self.assertEqual(tpl_body['template']['components'][0]['parameters'][0]['document']['id'], 'media-pdf-999')
+        self.assertEqual(tpl_body['template']['components'][1]['type'], 'body')
+        self.assertEqual(len(tpl_body['template']['components']), 2)
+        self.assertNotIn('Track Order', json.dumps(tpl_body))
+
+        # Cancelled order returns 400 on send-receipt-whatsapp
+        admin_client.post(f'/api/orders/{ord_num}/cancel/', data='{}', content_type='application/json')
+        r_can = admin_client.post(f'/api/orders/{ord_num}/send-receipt-whatsapp/', data='{}', content_type='application/json')
+        self.assertEqual(r_can.status_code, 400)
+
+    def test_pos_new_order_bell_chime_controls_and_script_present(self):
+        admin_client, _ = _create_staff_client('bell_adm', 'ba@frankiestation.com', 'Admin', role=StaffProfile.ROLE_ADMIN)
+        cashier_client, _ = _create_staff_client('bell_csh', 'bc@frankiestation.com', 'Cashier', role=StaffProfile.ROLE_CASHIER)
+
+        for cli in (admin_client, cashier_client):
+            page = cli.get('/')
+            self.assertEqual(page.status_code, 200)
+            html = page.content.decode('utf-8')
+            self.assertIn('id="row-pos-sound-toggle"', html)
+            self.assertIn('id="pill-pos-sound"', html)
+            self.assertIn('id="pos-sound-val"', html)
+            self.assertIn('id="btn-pos-test-sound"', html)
+            self.assertIn('New Order Bell Chime', html)
+
+        app_js_path = os.path.join(os.path.dirname(__file__), 'static', 'pos', 'js', 'app.js')
+        with open(app_js_path, 'r', encoding='utf-8') as f:
+            js_src = f.read()
+        self.assertIn('POS_CHIME_PATTERNS', js_src)
+        self.assertIn('playPosAlertSound', js_src)
+        self.assertIn("playPosAlertSound('new-order')", js_src)
+        self.assertIn("playPosAlertSound('cancelled')", js_src)
+
+    def test_customer_feedback_api_cloud_sync_and_pos_view(self):
+        from pos.cloud_sync import FIRESTORE_RULES_SNIPPET, _pull_pending_feedback
+
+        self.assertIn('customer_feedback', FIRESTORE_RULES_SNIPPET)
+        admin_client, _ = _create_staff_client('fb_adm', 'fba@frankiestation.com', 'Admin', role=StaffProfile.ROLE_ADMIN)
+        cashier_client, _ = _create_staff_client('fb_csh', 'fbc@frankiestation.com', 'Cashier', role=StaffProfile.ROLE_CASHIER)
+
+        # Direct Customer API feedback creation + idempotency
+        with patch('pos.views.verify_firebase_token', return_value={'uid': 'cust-1', 'email': 'vihan@example.com', 'name': 'Vihan Patel'}):
+            res1 = Client().post(
+                '/customer-api/feedback/',
+                data=json.dumps({
+                    'client_feedback_id': 'fb_ext_101',
+                    'rating': 5,
+                    'comment': 'Hot cheese frankie arrived super fast!',
+                    'customer_name': 'Vihan Patel',
+                    'customer_phone': '8780943448',
+                    'order_number': 142,
+                    'source': 'Android App',
+                }),
+                content_type='application/json',
+                HTTP_AUTHORIZATION='Bearer fake-cust-token',
+            )
+            res2 = Client().post(
+                '/customer-api/feedback/',
+                data=json.dumps({
+                    'client_feedback_id': 'fb_ext_101',
+                    'rating': 5,
+                    'comment': 'Duplicate retry',
+                    'customer_name': 'Vihan Patel',
+                }),
+                content_type='application/json',
+                HTTP_AUTHORIZATION='Bearer fake-cust-token',
+            )
+        self.assertEqual(res1.status_code, 200)
+        self.assertEqual(res2.status_code, 200)
+        self.assertEqual(CustomerFeedback.objects.filter(external_ref='fb_ext_101').count(), 1)
+
+        # Cloud sync pulls pending customer_feedback docs and stamps pos_synced=True
+        class _Snap:
+            def __init__(self, doc_id, data):
+                self.id = doc_id
+                self._data = data
+                self.stamped = None
+                self.reference = self
+
+            def to_dict(self):
+                return dict(self._data)
+
+            def set(self, patch_data, merge=False):
+                self.stamped = patch_data
+
+        snap = _Snap('fb_cloud_202', {
+            'customer_name': 'Meet Patel',
+            'customer_phone': '9876543210',
+            'rating': 3,
+            'comment': 'Could use extra green chutney',
+            'order_number': 143,
+            'source': 'Customer Web App',
+            'pos_synced': False,
+        })
+
+        class _Query:
+            def where(self, filter=None):
+                return self
+
+            def limit(self, n):
+                return self
+
+            def stream(self):
+                return [snap]
+
+        class _Db:
+            def collection(self, name):
+                assert name == 'customer_feedback'
+                return _Query()
+
+        self.assertTrue(_pull_pending_feedback(_Db()))
+        self.assertIsNotNone(snap.stamped)
+        self.assertTrue(snap.stamped['pos_synced'])
+
+        state_payload = build_state_payload(user=self.admin_user)
+        self.assertEqual(state_payload['feedback_stats']['total'], 2)
+        self.assertEqual(state_payload['feedback_stats']['avg_rating'], 4.0)
+        self.assertEqual(state_payload['feedback_stats']['five_star_count'], 1)
+        self.assertEqual(state_payload['feedback_stats']['low_rating_count'], 1)
+
+        for cli in (admin_client, cashier_client):
+            page = cli.get('/')
+            self.assertEqual(page.status_code, 200)
+            html = page.content.decode('utf-8')
+            self.assertIn('id="view-feedback"', html)
+            self.assertIn('id="nav-feedback-badge"', html)
+            self.assertIn('id="dash-feedback-list"', html)

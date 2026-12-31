@@ -1097,17 +1097,79 @@
         });
     }
 
-    var trackPathMatch = String(window.location.pathname || '').match(/\/orders\/(\d+)\/track\/?/);
+    function submitFeedbackCloudOrLocal(body) {
+      var rawRating = Number(body && body.rating);
+      var rating = Number.isFinite(rawRating) ? Math.max(1, Math.min(5, Math.round(rawRating))) : 5;
+      var rawOrd = Number((body && body.order_number) || 0);
+      var ordNum = Number.isFinite(rawOrd) && rawOrd > 0 ? Math.round(rawOrd) : 0;
+      var docId = String((body && body.client_feedback_id) || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+      if (!docId) {
+        docId = 'fb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+      }
+
+      var rawFb = {
+        cloud_doc_id: docId,
+        station_epoch: getSavedEpoch(),
+        customer_uid: authUser.uid,
+        customer_name: String((body && body.customer_name) || authUser.name || 'Customer').trim().slice(0, 120) || 'Customer',
+        customer_phone: String((body && body.customer_phone) || '').trim().slice(0, 30),
+        customer_email: String((body && body.customer_email) || authUser.email || '').trim().slice(0, 120),
+        rating: rating,
+        comment: String((body && body.comment) || '').trim().slice(0, 500) || 'Great Frankie & fast service!',
+        order_number: ordNum,
+        source: String((body && body.source) || 'Customer App').trim().slice(0, 40) || 'Customer App',
+        date_label: String((body && body.date_label) || '').trim().slice(0, 40),
+        pos_synced: false,
+        created_at_iso: new Date().toISOString(),
+      };
+
+      if (!hasFirestoreCloud()) {
+        return makeJsonResponse({ ok: true, synced: false, local_only: true, feedback: rawFb }, 200);
+      }
+
+      return firestoreFetch('/customer_feedback?documentId=' + encodeURIComponent(docId), {
+        method: 'POST',
+        body: JSON.stringify({ fields: encodeFsValue(rawFb).mapValue.fields }),
+      })
+        .then(function (res) {
+          if (!res.ok) {
+            return makeJsonResponse({ ok: false, synced: false, error: 'Could not sync feedback yet' }, res.status || 503);
+          }
+          return makeJsonResponse({ ok: true, synced: true, feedback: rawFb }, 200);
+        })
+        .catch(function () {
+          return makeJsonResponse({ ok: false, synced: false, error: 'Network unavailable' }, 503);
+        });
+    }
+
+    function parseTrackNumFromLocation() {
+      var locUrl = String(window.location.pathname || '') + String(window.location.search || '');
+      var pathM = locUrl.match(/\/(?:orders\/(\d+)\/track|track\/(\d+))/i);
+      if (pathM) return Number(pathM[1] || pathM[2]);
+      try {
+        var sp = new URLSearchParams(window.location.search || '');
+        var qNum = sp.get('track') || sp.get('order');
+        if (qNum && /^\d+$/.test(qNum.trim())) return Number(qNum.trim());
+      } catch (_e) {}
+      try {
+        var pend = sessionStorage.getItem('fs_pending_deep_link') || '';
+        var pm = pend.match(/\/(?:orders\/(\d+)\/track|track\/(\d+))|[?&](?:track|order)=(\d+)/i);
+        if (pm) return Number(pm[1] || pm[2] || pm[3]);
+      } catch (_e2) {}
+      return 0;
+    }
+
+    var bootTrackNum = parseTrackNumFromLocation();
     var initialOrders = getOrdersList();
-    var trackedInitial = trackPathMatch
+    var trackedInitial = bootTrackNum
       ? initialOrders.find(function (o) {
-          return Number(o.order_number) === Number(trackPathMatch[1]);
+          return Number(o.order_number) === bootTrackNum || Number(o.provisional_number) === bootTrackNum;
         }) || null
       : null;
 
     writeBootTag('initial-menu-data', getLocalMenuPayload());
     writeBootTag('initial-orders-data', initialOrders);
-    writeBootTag('initial-tab-data', trackedInitial ? 'track' : 'menu');
+    writeBootTag('initial-tab-data', bootTrackNum ? 'track' : 'menu');
     writeBootTag('initial-tracked-data', trackedInitial);
     writeBootTag('initial-user-data', {
       authenticated: true,
@@ -1138,6 +1200,15 @@
           return placeOrderCloudOrLocal(body);
         } catch (_err) {
           return makeJsonResponse({ ok: false, error: 'Could not process order.' }, 400);
+        }
+      }
+
+      if (urlStr.indexOf('/api/feedback/') !== -1) {
+        try {
+          var fbBody = JSON.parse((fetchOpts && fetchOpts.body) || '{}');
+          return submitFeedbackCloudOrLocal(fbBody);
+        } catch (_fbErr) {
+          return makeJsonResponse({ ok: false, error: 'Could not process feedback.' }, 400);
         }
       }
 
@@ -1256,6 +1327,9 @@
                 allNow.find(function (o) {
                   return !o.pos_synced && Number(o.provisional_number) === targetNum;
                 });
+              if (!found && hit.order) {
+                found = hit.order;
+              }
               if (!found) {
                 return makeJsonResponse({ ok: false, error: 'Order #' + targetNum + ' was not found.' }, 404);
               }
