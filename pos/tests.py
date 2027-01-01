@@ -1886,10 +1886,21 @@ class PaymentsReportTests(TestCase):
         self.assertLess(html_src.index('data-tab="order-lists"'), html_src.index('data-tab="dashboard"'))
         pos_section = html_src[html_src.index('id="view-pos"') : html_src.index('id="view-dashboard"')]
         ol_section = html_src[html_src.index('id="view-order-lists"') :]
+        pos_left = pos_section[: pos_section.index('<aside class="pos-tray-wrap">')]
+        pos_right = pos_section[pos_section.index('<aside class="pos-tray-wrap">') :]
         self.assertNotIn('id="pos-menu-tbody"', pos_section)
         self.assertNotIn('id="kitchen-queue-list"', pos_section)
+        self.assertIn('id="pos-top-selling-card"', pos_left)
+        self.assertNotIn('id="pos-top-selling-card"', pos_right)
         self.assertIn('id="kitchen-queue-list"', ol_section)
         self.assertIn('id="kanban-board"', ol_section)
+        self.assertNotIn('Kanban board synced live with Customer App Track Order', ol_section)
+        self.assertIn('id="kanban-source-stats"', ol_section)
+        self.assertIn('id="kanban-count-app"', ol_section)
+        self.assertIn('id="kanban-count-pos"', ol_section)
+        self.assertIn('id="kanban-count-total"', ol_section)
+        self.assertIn('frankie-logo', html_src)
+        self.assertIn('frankie-logo', js_src)
         self.assertNotIn('id="view-tracker"', html_src)
         self.assertNotIn('js-track-order', js_src)
         self.assertIn('function renderOrderListsBoard(', js_src)

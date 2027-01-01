@@ -2087,13 +2087,35 @@
     const board = document.getElementById('kanban-board');
     if (!board || !state) return;
 
+    const allActiveOrders = (state.orders || []).filter((o) => o.status !== 'Cancelled');
+    let appOrderCount = 0;
+    let posOrderCount = 0;
+    allActiveOrders.forEach((o) => {
+      if (o.source === 'Customer App') {
+        appOrderCount += 1;
+      } else {
+        posOrderCount += 1;
+      }
+    });
+    const totalOrderCount = allActiveOrders.length;
+
+    const appEl = document.getElementById('kanban-count-app');
+    const posEl = document.getElementById('kanban-count-pos');
+    const totalEl = document.getElementById('kanban-count-total');
+    if (appEl) appEl.textContent = String(appOrderCount);
+    if (posEl) posEl.textContent = String(posOrderCount);
+    if (totalEl) totalEl.textContent = String(totalOrderCount);
+
     document.querySelectorAll('#kanban-source-pills .filter-pill').forEach((p) => {
-      p.classList.toggle('active', p.dataset.src === ui.kanbanSource);
+      const src = p.dataset.src;
+      if (src === 'all') p.textContent = `All (${totalOrderCount})`;
+      else if (src === 'app') p.textContent = `Customer App (${appOrderCount})`;
+      else if (src === 'pos') p.textContent = `POS Website (${posOrderCount})`;
+      p.classList.toggle('active', src === ui.kanbanSource);
     });
 
     const q = (ui.kanbanSearch || '').trim().toLowerCase();
-    const visibleOrders = (state.orders || []).filter((o) => {
-      if (o.status === 'Cancelled') return false;
+    const visibleOrders = allActiveOrders.filter((o) => {
       if (ui.kanbanSource === 'app' && o.source !== 'Customer App') return false;
       if (ui.kanbanSource === 'pos' && o.source === 'Customer App') return false;
       if (!q) return true;
@@ -2166,10 +2188,7 @@
 
     /* ==================== RECEIPT MODAL ==================== */
   const RECEIPT_LOGO_SVG = `
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M12 2c.5 3.2-1.5 5.2-3 7-1.2 1.5-2 3-2 4.8A5 5 0 0 0 12 19a5 5 0 0 0 5-5.2c0-2.5-1.5-4.3-2.5-5.8-.5 1.3-1.4 2-2.2 2.2.4-2.1.3-4.8-.3-8.2Z" fill="#ffffff" stroke="none"/>
-      <path d="M12 19a2.5 2.5 0 0 1-2.5-2.5c0-1.4 1-2.4 2.5-3.8 1.5 1.4 2.5 2.4 2.5 3.8A2.5 2.5 0 0 1 12 19Z" fill="#EA580C" stroke="none"/>
-    </svg>
+    <img src="/static/pos/images/frankie-logo-square.png?v=20270101i" alt="Frankie Station" class="receipt-logo-img" />
   `;
 
   function showReceiptModal(order, options = {}) {

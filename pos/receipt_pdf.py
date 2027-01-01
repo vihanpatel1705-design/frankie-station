@@ -114,6 +114,20 @@ def _draw_dashed_line(draw, x1, x2, y, color='#94a3b8', dash=10, gap=6, width=2)
         x += dash + gap
 
 
+def _draw_brand_logo(canvas_img, draw, x, y, size=76):
+    """Paste the official Frankie Station chef logo PNG, falling back to flame vector if missing."""
+    logo_path = os.path.join(os.path.dirname(__file__), 'static', 'pos', 'images', 'frankie-logo.png')
+    if os.path.exists(logo_path):
+        try:
+            with Image.open(logo_path) as raw_logo:
+                logo = raw_logo.convert('RGBA').resize((size, size), Image.Resampling.LANCZOS)
+                canvas_img.paste(logo, (int(x), int(y)), logo)
+                return
+        except Exception:
+            pass
+    _draw_flame_logo(draw, x, y, size=size)
+
+
 def _draw_flame_logo(draw, x, y, size=72):
     """Draw the orange rounded square badge with Frankie Station white flame icon."""
     draw.rounded_rectangle([x, y, x + size, y + size], radius=16, fill='#ea580c')
@@ -318,12 +332,12 @@ def render_order_receipt_pdf(order):
     tb = draw.textbbox((0, 0), brand_text, font=f_brand)
     sb = draw.textbbox((0, 0), sub_text, font=f_sub)
     text_block_w = max(tb[2] - tb[0], sb[2] - sb[0])
-    logo_size = 70
+    logo_size = 76
     total_brand_w = logo_size + 18 + text_block_w
     bx = (w - total_brand_w) // 2
-    _draw_flame_logo(draw, bx, y, size=logo_size)
-    draw.text((bx + logo_size + 18, y + 6), brand_text, fill='#1e293b', font=f_brand)
-    draw.text((bx + logo_size + 18, y + 44), sub_text, fill='#475569', font=f_sub)
+    _draw_brand_logo(img, draw, bx, y, size=logo_size)
+    draw.text((bx + logo_size + 18, y + 8), brand_text, fill='#1e293b', font=f_brand)
+    draw.text((bx + logo_size + 18, y + 46), sub_text, fill='#475569', font=f_sub)
     y += logo_size + 24
 
     # Centered Token + Order Type pills (no Preparing or Counter POS pills)
