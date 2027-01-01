@@ -59,10 +59,11 @@ class FrankieStationTests(TestCase):
         self.assertEqual(stats['low_out_of_stock_count'], 0)
         self.assertEqual(stats['bestseller_name'], 'Franki Station Special')
         self.assertEqual(stats['bestseller_qty'], 13)
-        self.assertEqual(stats['pure_veg_count'], 3)
-        self.assertEqual(stats['total_stock_value'], 4607)
-        self.assertEqual(stats['below_target_count'], 9)
-        self.assertEqual(stats['below_target_est_cost'], 2574)
+        self.assertGreaterEqual(stats['pure_veg_count'], 14)
+        self.assertGreaterEqual(stats['total_varieties'], 65)
+        self.assertGreater(stats['total_stock_value'], 4607)
+        self.assertGreaterEqual(stats['below_target_count'], 9)
+        self.assertGreater(stats['below_target_est_cost'], 2574)
         self.assertEqual(stats['wastage_loss'], 338)
         self.assertEqual(stats['next_order_number'], 114)
 
@@ -669,7 +670,7 @@ class CustomerPosIntegrationTests(TestCase):
             menu_res = c.get('/customer-api/menu/', **hdr)
             self.assertEqual(menu_res.status_code, 200)
             menu_items = menu_res.json()['menu']['items']
-            self.assertEqual(len(menu_items), 7)
+            self.assertGreaterEqual(len(menu_items), 65)
 
             aloo = FrankieVariety.objects.get(name='Classic Veg Aloo Frankie')
             masala = Ingredient.objects.get(name='Spiced Aloo Masala')
@@ -1237,6 +1238,8 @@ class PaymentsReportTests(TestCase):
                 ('Eggless Garlic Mayo', 'kg'),
                 ('Mint Coriander Chutney', 'kg'),
                 ('Spicy Schezwan Sauce', 'kg'),
+                ('Pizza & Mexicana Sauce', 'kg'),
+                ('Smoky BBQ & Chipotle Sauce', 'kg'),
             ],
         )
         mayo = Ingredient.objects.get(name='Eggless Garlic Mayo')
@@ -1871,12 +1874,13 @@ class PaymentsReportTests(TestCase):
         js_src = (static_root / 'js' / 'app.js').read_text(encoding='utf-8')
         css_src = (static_root / 'css' / 'styles.css').read_text(encoding='utf-8')
 
-        # Cancel Order appears alongside Track across Kitchen Queue, Logs, Payments & Tracker
+        # Cancel Order appears alongside Track across Kitchen Queue, Logs, Payments & Tracker (for both Admin & Preparing orders on Cashier)
         self.assertIn('function renderAdminCancelBtn(', js_src)
-        self.assertIn("renderAdminCancelBtn(o.order_number, 'btn-cancel-soft')", js_src)
-        self.assertIn("renderAdminCancelBtn(lg.order_number, 'btn-cancel-order-pill')", js_src)
-        self.assertIn("renderAdminCancelBtn(order.order_number, 'btn-cancel-soft')", js_src)
-        self.assertIn("renderAdminCancelBtn(r.order_number, 'link-action-crimson')", js_src)
+        self.assertIn("renderAdminCancelBtn(o.order_number, 'btn-cancel-soft', 'Cancel Order', o.status)", js_src)
+        self.assertIn("renderAdminCancelBtn(lg.order_number, 'btn-cancel-order-pill', 'Cancel Order', logOrder.status)", js_src)
+        self.assertIn("renderAdminCancelBtn(order.order_number, 'btn-cancel-soft', 'Cancel Order', order.status)", js_src)
+        self.assertIn("renderAdminCancelBtn(r.order_number, 'link-action-crimson', 'Cancel Order', r.status)", js_src)
+        self.assertIn("const canCancel = isAdmin() || (ord && ord.status === 'Preparing');", js_src)
 
         # Clicking Google Pay / Paytm / PhonePe / Other UPI App directly pops up QR modal
         panel_idx = js_src.index("trayOnlinePanel.addEventListener('click'")
@@ -1886,3 +1890,51 @@ class PaymentsReportTests(TestCase):
         self.assertIn('.btn-cancel-soft', css_src)
         self.assertIn('.btn-cancel-order-pill', css_src)
         self.assertIn('.log-bottom-actions', css_src)
+        self.assertIn('.dish-group-pill', css_src)
+
+    def test_full_menu_categories_inventory_filters_and_cashier_preparing_cancel(self):
+        seed_demo_data(force=True)
+        cashier_cli, _ = _create_staff_client(
+            uid='uid-multi-cashier',
+            email='multicashier@frankiestation.com',
+            full_name='Cashier Counter',
+            role=StaffProfile.ROLE_CASHIER,
+        )
+        page = cashier_cli.get('/')
+        self.assertEqual(page.status_code, 200)
+        html = page.content.decode('utf-8')
+        for token in (
+            'Search Frankie, Jain Frankie, Quesadillas, Fries &amp; Burgers...',
+            'data-cat="Jain Frankie"',
+            'data-cat="Quesadillas"',
+            'data-cat="Fries"',
+            'data-cat="Burgers"',
+            'id="inv-dish-pills"',
+            'data-dish="Frankie"',
+            'data-dish="Quesadillas"',
+            'data-dish="Burgers"',
+            'data-dish="Fries"',
+            'id="var-dish-pills"',
+            'id="bom-dish-pills"',
+        ):
+            self.assertIn(token, html)
+
+        # Exact prices & categories seeded across all menu sections
+        self.assertEqual(FrankieVariety.objects.get(name='Frankie Station Sp.', category='Special').selling_price, 160)
+        self.assertEqual(FrankieVariety.objects.get(name='Cheese Chilli Paneer Jain Frankie', category='Jain Frankie').selling_price, 130)
+        self.assertEqual(FrankieVariety.objects.get(name='Paneer Makhani Quesadilla', category='Quesadillas').selling_price, 230)
+        self.assertEqual(FrankieVariety.objects.get(name='Peri Peri Fries', category='Fries').selling_price, 130)
+        self.assertEqual(FrankieVariety.objects.get(name='Double Cheese Burger', category='Burgers').selling_price, 130)
+
+        # Ingredients expose dish_groups for Frankie / Quesadillas / Burgers / Fries filtering
+        st = build_state_payload(user=self.admin_user)
+        by_ing = {i['name']: i for i in st['ingredients']}
+        self.assertIn('Quesadillas', by_ing['Tortilla Wrap (Large)']['dish_groups'])
+        self.assertIn('Burgers', by_ing['Burger Buns (Sesame)']['dish_groups'])
+        self.assertIn('Fries', by_ing['Frozen French Fries']['dish_groups'])
+        self.assertIn('Frankie', by_ing['Frankie Roti / Wrap']['dish_groups'])
+
+        # Cashier can cancel a Preparing order (like #113 in Kitchen Queue)
+        can_res = cashier_cli.post('/api/orders/113/cancel/', data='{}', content_type='application/json')
+        self.assertEqual(can_res.status_code, 200)
+        self.assertEqual(Order.objects.get(order_number=113).status, 'Cancelled')

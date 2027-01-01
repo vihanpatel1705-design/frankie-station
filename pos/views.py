@@ -61,11 +61,13 @@ from .models import (
     format_num,
     round_half_up,
 )
+from .catalog_data import infer_dish_groups_from_categories
 from .order_service import (
     OrderActionError,
     cancel_pos_order_atomic,
     create_pos_order_atomic,
     format_order_customizations_summary,
+    image_name_for_variety,
     serialize_customer_menu,
     serialize_order_for_customer,
 )
@@ -116,7 +118,11 @@ def build_state_payload(user=None, sync_cloud=False):
     cloud_status = sync_with_cloud() if sync_cloud else get_cloud_sync_status()
     meta = _get_or_create_meta(for_update=False)
 
-    ingredients_qs = list(Ingredient.objects.all().order_by('display_order', 'id'))
+    ingredients_qs = list(
+        Ingredient.objects.prefetch_related('recipe_usages__frankie')
+        .all()
+        .order_by('display_order', 'id')
+    )
     varieties_qs = list(
         FrankieVariety.objects.prefetch_related('recipe_items__ingredient').order_by('display_order', 'id')
     )
@@ -141,6 +147,23 @@ def build_state_payload(user=None, sync_cloud=False):
         if ing.current_stock <= ing.min_alert:
             low_out_count += 1
 
+        used_cats = [
+            ri.frankie.category
+            for ri in ing.recipe_usages.all()
+            if ri.frankie_id and ri.frankie
+        ]
+        dish_groups = infer_dish_groups_from_categories(used_cats)
+        if not dish_groups:
+            low_nm = f'{ing.name} {ing.category}'.lower()
+            if 'tortilla' in low_nm:
+                dish_groups = ['Quesadillas']
+            elif 'burger' in low_nm or 'patty' in low_nm or 'bun' in low_nm:
+                dish_groups = ['Burgers']
+            elif 'fries' in low_nm or 'potato fries' in low_nm:
+                dish_groups = ['Fries']
+            else:
+                dish_groups = ['Frankie']
+
         ingredients_data.append({
             'id': ing.id,
             'name': ing.name,
@@ -156,6 +179,7 @@ def build_state_payload(user=None, sync_cloud=False):
             'is_below_target': is_below_target,
             'shortfall': round(shortfall, 4),
             'shortfall_cost': round_half_up(shortfall_cost),
+            'dish_groups': dish_groups,
         })
 
     varieties_data = []
@@ -191,12 +215,13 @@ def build_state_payload(user=None, sync_cloud=False):
         recipe_cost = round_half_up(cost_raw, 1)
         margin = round_half_up(v.selling_price - cost_raw)
 
+        resolved_img = v.resolved_image or f'/static/pos/images/{image_name_for_variety(v.name, v.category)}'
         varieties_data.append({
             'id': v.id,
             'name': v.name,
             'category': v.category,
             'selling_price': v.selling_price,
-            'image_url': v.resolved_image,
+            'image_url': resolved_img,
             'can_make': can_make,
             'recipe_cost': recipe_cost,
             'margin': margin,
@@ -1090,8 +1115,14 @@ def api_mark_order_ready(request, order_number):
 
 
 @require_POST
-@pos_admin_required
+@pos_login_required(api=True)
 def api_cancel_order(request, order_number):
+    order_obj = Order.objects.filter(order_number=order_number).first()
+    if order_obj and not is_user_admin(request.user) and order_obj.status != 'Preparing':
+        return JsonResponse(
+            {'ok': False, 'error': 'Only Admins can cancel completed orders.'},
+            status=403,
+        )
     try:
         order = cancel_pos_order_atomic(
             order_number=order_number,

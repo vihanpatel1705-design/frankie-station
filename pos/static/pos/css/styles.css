@@ -4768,6 +4768,51 @@ html[data-theme='dark'] .btn-cancel-order-pill:hover {
   color: #fecaca;
 }
 
+.dish-group-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.dish-group-pill {
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-body);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  box-shadow: var(--shadow-sm);
+}
+
+.dish-group-pill:hover {
+  border-color: var(--orange-bright);
+  color: var(--orange);
+  background: var(--orange-soft);
+}
+
+.dish-group-pill.active {
+  background: var(--orange);
+  border-color: var(--orange);
+  color: #ffffff;
+}
+
+html[data-theme='dark'] .dish-group-pill {
+  background: var(--bg-card);
+  border-color: var(--border-color);
+  color: var(--text-body);
+}
+
+html[data-theme='dark'] .dish-group-pill.active {
+  background: var(--orange-bright);
+  border-color: var(--orange-bright);
+  color: #ffffff;
+}
+
 html[data-theme='dark'] .filter-pill.active,
 html[data-theme='dark'] .tray-header,
 html[data-theme='dark'] .tracker-order-pill {

@@ -27,7 +27,7 @@
     }
   }
 
-  const POS_PAGE_SIZE = 5;
+  const POS_PAGE_SIZE = 6;
   const ui = {
     activeTab: 'pos',
     previousTab: 'logs',
@@ -40,9 +40,12 @@
     tray: [], // [{ variety_id, quantity }]
     varSearch: '',
     varCat: 'All',
+    varDishGroup: 'All',
     invSearch: '',
     invCat: 'All',
+    invDishGroup: 'All',
     invStatusFilter: 'All',
+    bomDishGroup: 'All',
     selectedBomId: null,
     logFilter: 'All',
     reportPeriod: 'today',
@@ -86,9 +89,25 @@
     return Boolean(state && state.current_user && state.current_user.is_admin);
   }
 
-  function renderAdminCancelBtn(orderNumber, btnClass, label = 'Cancel Order') {
-    if (!isAdmin() || !orderNumber) return '';
-    return `<button type="button" class="${btnClass} js-cancel-order" data-order="${Number(orderNumber)}">${label}</button>`;
+  function matchesDishGroup(category, group) {
+    if (!group || group === 'All') return true;
+    if (group === 'Frankie') return ['Veg', 'Paneer & Cheese', 'Special', 'Jain Frankie'].includes(category);
+    return category === group;
+  }
+
+  function renderAdminCancelBtn(orderNumber, btnClass, label = 'Cancel Order', orderStatus = '') {
+    const ordNum = Number(orderNumber || 0);
+    if (!ordNum) return '';
+    const ord =
+      orderStatus
+        ? { status: orderStatus }
+        : state && Array.isArray(state.orders)
+        ? state.orders.find((o) => Number(o.order_number) === ordNum)
+        : null;
+    if (ord && ord.status === 'Cancelled') return '';
+    const canCancel = isAdmin() || (ord && ord.status === 'Preparing');
+    if (!canCancel) return '';
+    return `<button type="button" class="${btnClass} js-cancel-order" data-order="${ordNum}">${label}</button>`;
   }
 
   function syncRoleUi() {
@@ -651,7 +670,7 @@
   }
 
   function renderPosView() {
-    document.getElementById('pos-veg-count').textContent = `${state.stats.pure_veg_count} Pure Veg Frankies`;
+    document.getElementById('pos-veg-count').textContent = `${state.stats.total_varieties || state.varieties.length} Pure Veg Menu Items`;
     document.getElementById('pos-today-sales').textContent = `₹${state.stats.today_revenue}`;
 
     const q = ui.posSearch.trim().toLowerCase();
@@ -719,7 +738,7 @@
             </div>
             <div class="kitchen-actions">
               <button type="button" class="btn-track-soft js-track-order" data-order="${o.order_number}" data-from="pos">Track</button>
-              ${renderAdminCancelBtn(o.order_number, 'btn-cancel-soft')}
+              ${renderAdminCancelBtn(o.order_number, 'btn-cancel-soft', 'Cancel Order', o.status)}
               <button type="button" class="btn-mark-ready js-mark-ready" data-order="${o.order_number}">✓ Mark Ready</button>
             </div>
           </div>
@@ -1331,6 +1350,33 @@
     document.getElementById('var-below-target').textContent = `${s.below_target_count} items (Est ₹${s.below_target_est_cost})`;
     document.getElementById('var-wastage-loss').textContent = `₹${s.wastage_loss}`;
 
+    const varTitleMap = {
+      All: 'Menu Varieties & Pricing',
+      Frankie: 'Frankie Varieties & Menu',
+      'Jain Frankie': 'Jain Frankie Varieties & Menu',
+      Quesadillas: 'Quesadillas Varieties & Menu',
+      Fries: 'Fries Varieties & Menu',
+      Burgers: 'Burgers Varieties & Menu',
+    };
+    const varTitleEl = document.getElementById('var-page-title');
+    if (varTitleEl) varTitleEl.textContent = varTitleMap[ui.varDishGroup] || varTitleMap.All;
+    document.querySelectorAll('#var-dish-pills .dish-group-pill').forEach((b) => {
+      b.classList.toggle('active', b.dataset.dish === ui.varDishGroup);
+    });
+    const addVarBtn = document.getElementById('btn-add-variety');
+    if (addVarBtn) {
+      addVarBtn.textContent =
+        ui.varDishGroup === 'Quesadillas'
+          ? '+ Add New Quesadilla'
+          : ui.varDishGroup === 'Fries'
+          ? '+ Add New Fries'
+          : ui.varDishGroup === 'Burgers'
+          ? '+ Add New Burger'
+          : ui.varDishGroup === 'Jain Frankie'
+          ? '+ Add Jain Frankie'
+          : '+ Add New Item';
+    }
+
     // Populate category dropdown menu & label
     const cats = ['All', ...new Set(state.varieties.map((v) => v.category))];
     document.getElementById('var-cat-btn-label').textContent = ui.varCat === 'All' ? 'All Categories' : ui.varCat;
@@ -1351,12 +1397,14 @@
 
     const q = ui.varSearch.trim().toLowerCase();
     const list = state.varieties.filter((v) => {
+      const dishOk = matchesDishGroup(v.category, ui.varDishGroup);
       const catOk = ui.varCat === 'All' || v.category === ui.varCat;
       const textOk =
         !q ||
         v.name.toLowerCase().includes(q) ||
-        v.ingredients_summary.toLowerCase().includes(q);
-      return catOk && textOk;
+        v.ingredients_summary.toLowerCase().includes(q) ||
+        v.category.toLowerCase().includes(q);
+      return dishOk && catOk && textOk;
     });
 
     const tbody = document.getElementById('varieties-tbody');
@@ -1372,7 +1420,7 @@
         const statusLbl = v.can_make <= 0 ? '• Out of Stock' : '• Available';
         const thumb = v.image_url
           ? `<img src="${escapeHtml(v.image_url)}" alt="${escapeHtml(v.name)}" />`
-          : `<span>Frankie</span>`;
+          : `<span>${escapeHtml(v.category || 'Item')}</span>`;
         return `
           <tr>
             <td>
@@ -1424,8 +1472,25 @@
     document.getElementById('inv-below-target').textContent = `${s.below_target_count} items (Est ₹${s.below_target_est_cost})`;
     document.getElementById('inv-wastage-loss').textContent = `₹${s.wastage_loss}`;
 
+    const invTitleMap = {
+      All: 'Raw Material & Stock Inventory',
+      Frankie: 'Frankie Stock Inventory',
+      Quesadillas: 'Quesadillas Stock Inventory',
+      Burgers: 'Burgers Stock Inventory',
+      Fries: 'Fries Stock Inventory',
+    };
+    const invTitleEl = document.getElementById('inv-page-title');
+    if (invTitleEl) invTitleEl.textContent = invTitleMap[ui.invDishGroup] || invTitleMap.All;
+    document.querySelectorAll('#inv-dish-pills .dish-group-pill').forEach((b) => {
+      b.classList.toggle('active', b.dataset.dish === ui.invDishGroup);
+    });
+
+    const dishIngs = state.ingredients.filter(
+      (i) => ui.invDishGroup === 'All' || (i.dish_groups || []).includes(ui.invDishGroup)
+    );
     const catSelect = document.getElementById('inv-cat-select');
-    const cats = ['All', ...new Set(state.ingredients.map((i) => i.category))];
+    const cats = ['All', ...new Set(dishIngs.map((i) => i.category))];
+    if (!cats.includes(ui.invCat)) ui.invCat = 'All';
     catSelect.innerHTML = cats
       .map(
         (c) => `<option value="${escapeHtml(c)}" ${ui.invCat === c ? 'selected' : ''}>${c === 'All' ? 'All Categories' : escapeHtml(c)}</option>`
@@ -1433,7 +1498,7 @@
       .join('');
 
     const q = ui.invSearch.trim().toLowerCase();
-    const list = state.ingredients.filter((i) => {
+    const list = dishIngs.filter((i) => {
       const catOk = ui.invCat === 'All' || i.category === ui.invCat;
       const stOk = ui.invStatusFilter === 'All' || i.current_stock <= i.min_alert;
       const txtOk =
@@ -1485,25 +1550,30 @@
   }
 
   function renderBom() {
-    if (!state.varieties.length) {
+    document.querySelectorAll('#bom-dish-pills .dish-group-pill').forEach((b) => {
+      b.classList.toggle('active', b.dataset.dish === ui.bomDishGroup);
+    });
+
+    const filteredBomItems = state.varieties.filter((v) => matchesDishGroup(v.category, ui.bomDishGroup));
+    if (!filteredBomItems.length) {
       document.getElementById('bom-variety-list').innerHTML = '';
-      document.getElementById('bom-editor-card').innerHTML = '<p style="color:#94a3b8;">No Frankie varieties yet.</p>';
+      document.getElementById('bom-editor-card').innerHTML = '<p style="color:#94a3b8;padding:18px;">No menu items in this category yet.</p>';
       return;
     }
 
-    if (!ui.selectedBomId || !state.varieties.some((v) => v.id === ui.selectedBomId)) {
-      const classicVeg = state.varieties.find((v) => v.name === 'Classic Veg Frankie');
-      ui.selectedBomId = classicVeg ? classicVeg.id : state.varieties[0].id;
+    if (!ui.selectedBomId || !filteredBomItems.some((v) => v.id === ui.selectedBomId)) {
+      const classicVeg = filteredBomItems.find((v) => v.name === 'Classic Veg Aloo Frankie' || v.name === 'Classic Veg Frankie');
+      ui.selectedBomId = classicVeg ? classicVeg.id : filteredBomItems[0].id;
     }
 
-    document.getElementById('bom-variety-list').innerHTML = state.varieties
+    document.getElementById('bom-variety-list').innerHTML = filteredBomItems
       .map((v) => {
         const active = v.id === ui.selectedBomId ? 'active' : '';
         return `
           <button type="button" class="bom-select-card ${active} js-bom-select" data-id="${v.id}">
             <div>
               <div class="bom-card-name">${escapeHtml(v.name)}</div>
-              <div class="bom-card-meta">₹${v.selling_price} • Cost ₹${fmtCost(v.recipe_cost)}</div>
+              <div class="bom-card-meta">${escapeHtml(v.category)} • ₹${v.selling_price} • Cost ₹${fmtCost(v.recipe_cost)}</div>
             </div>
             <span class="bom-chevron">›</span>
           </button>
@@ -1511,7 +1581,7 @@
       })
       .join('');
 
-    const selected = state.varieties.find((v) => v.id === ui.selectedBomId);
+    const selected = filteredBomItems.find((v) => v.id === ui.selectedBomId) || filteredBomItems[0];
     const usedIds = new Set(selected.ingredients.map((r) => r.ingredient_id));
     const availableIngs = state.ingredients.filter((i) => !usedIds.has(i.id));
     const bomChoices = availableIngs.length ? availableIngs : state.ingredients;
@@ -1591,11 +1661,9 @@
             : o.status === 'Completed'
             ? 'status-completed'
             : 'status-cancelled';
-        const cancelBtn = !adminUser
-          ? ''
-          : o.status !== 'Cancelled'
-          ? renderAdminCancelBtn(o.order_number, 'link-action-crimson')
-          : `<span style="color:#94a3b8;font-size:11.5px;">Cancelled</span>`;
+        const cancelBtn = o.status === 'Cancelled'
+          ? `<span style="color:#94a3b8;font-size:11.5px;">Cancelled</span>`
+          : renderAdminCancelBtn(o.order_number, 'link-action-crimson', 'Cancel Order', o.status);
         return `
           <tr>
             <td>
@@ -1655,7 +1723,7 @@
         const logOrder = lg.order_number
           ? state.orders.find((x) => Number(x.order_number) === Number(lg.order_number))
           : null;
-        const canCancelLog = Boolean(adminUser && logOrder && logOrder.status !== 'Cancelled');
+        const canCancelLog = Boolean(logOrder && logOrder.status !== 'Cancelled');
         const footerHtml = lg.order_number
           ? `
             <div class="log-bottom-row">
@@ -1668,7 +1736,7 @@
               </span>
               <div class="log-bottom-actions">
                 <button type="button" class="btn-track-order-pill js-track-order" data-order="${lg.order_number}" data-from="logs">Track Order →</button>
-                ${canCancelLog ? renderAdminCancelBtn(lg.order_number, 'btn-cancel-order-pill') : ''}
+                ${canCancelLog ? renderAdminCancelBtn(lg.order_number, 'btn-cancel-order-pill', 'Cancel Order', logOrder.status) : ''}
               </div>
             </div>
           `
@@ -1986,7 +2054,7 @@
               <div class="order-action-top" style="justify-content:flex-end;">
                 <button type="button" class="link-action-orange js-view-receipt" data-order="${r.order_number}">Receipt</button>
                 <button type="button" class="link-action-dark js-track-order" data-order="${r.order_number}" data-from="payments">Track</button>
-                ${r.status !== 'Cancelled' ? renderAdminCancelBtn(r.order_number, 'link-action-crimson') : ''}
+                ${r.status !== 'Cancelled' ? renderAdminCancelBtn(r.order_number, 'link-action-crimson', 'Cancel Order', r.status) : ''}
               </div>
             </td>
           </tr>
@@ -2190,7 +2258,7 @@
               ← Previous Step
             </button>
             <div class="tracker-footer-right">
-              ${renderAdminCancelBtn(order.order_number, 'btn-cancel-soft')}
+              ${renderAdminCancelBtn(order.order_number, 'btn-cancel-soft', 'Cancel Order', order.status)}
               <button type="button" class="btn-primary js-tracker-set-step" data-order="${order.order_number}" data-step="${curStep + 1}" ${curStep >= 5 ? 'disabled' : ''}>
                 ${nextBtnText}
               </button>
@@ -2338,7 +2406,7 @@
 
     if (varietyId) {
       const v = state.varieties.find((x) => x.id === varietyId);
-      document.getElementById('modal-variety-title').textContent = 'Edit Frankie';
+      document.getElementById('modal-variety-title').textContent = 'Edit Menu Item';
       document.getElementById('vf-id').value = v.id;
       document.getElementById('vf-name').value = v.name;
       document.getElementById('vf-category').value = v.category;
@@ -2347,10 +2415,23 @@
       ui.modalSelectedIngIds = v.ingredients.map((r) => r.ingredient_id);
       updateVarietyImagePreview(v.image_url);
     } else {
-      document.getElementById('modal-variety-title').textContent = 'Add New Frankie';
+      const presetCat = ['Jain Frankie', 'Quesadillas', 'Fries', 'Burgers'].includes(ui.varDishGroup)
+        ? ui.varDishGroup
+        : 'Veg';
+      const titleLabel =
+        presetCat === 'Quesadillas'
+          ? 'Add New Quesadilla'
+          : presetCat === 'Fries'
+          ? 'Add New Fries'
+          : presetCat === 'Burgers'
+          ? 'Add New Burger'
+          : presetCat === 'Jain Frankie'
+          ? 'Add Jain Frankie'
+          : 'Add New Menu Item';
+      document.getElementById('modal-variety-title').textContent = titleLabel;
       document.getElementById('vf-id').value = '';
       document.getElementById('vf-name').value = '';
-      document.getElementById('vf-category').value = 'Veg';
+      document.getElementById('vf-category').value = presetCat;
       document.getElementById('vf-price').value = '110';
       document.getElementById('vf-img-url').value = '';
       ui.modalSelectedIngIds = [];
@@ -2948,6 +3029,41 @@
       renderVarieties();
     });
 
+    // Varieties Dish-Group Filter Buttons (Frankies, Jain, Quesadillas, Fries, Burgers)
+    const varDishPills = document.getElementById('var-dish-pills');
+    if (varDishPills) {
+      varDishPills.addEventListener('click', (e) => {
+        const pill = e.target.closest('.dish-group-pill');
+        if (!pill) return;
+        ui.varDishGroup = pill.dataset.dish || 'All';
+        ui.varCat = 'All';
+        renderVarieties();
+      });
+    }
+
+    // Inventory Dish-Group Filter Buttons (All Stock, Frankie, Quesadillas, Burgers, Fries)
+    const invDishPills = document.getElementById('inv-dish-pills');
+    if (invDishPills) {
+      invDishPills.addEventListener('click', (e) => {
+        const pill = e.target.closest('.dish-group-pill');
+        if (!pill) return;
+        ui.invDishGroup = pill.dataset.dish || 'All';
+        ui.invCat = 'All';
+        renderInventory();
+      });
+    }
+
+    // Recipes (BOM) Dish-Group Filter Buttons
+    const bomDishPills = document.getElementById('bom-dish-pills');
+    if (bomDishPills) {
+      bomDishPills.addEventListener('click', (e) => {
+        const pill = e.target.closest('.dish-group-pill');
+        if (!pill) return;
+        ui.bomDishGroup = pill.dataset.dish || 'All';
+        renderBom();
+      });
+    }
+
     // Inventory Search Dropdown (NO + Add button), Category & Status Pills
     setupSearchAutocomplete({
       wrapId: 'inv-search-box-wrap',
@@ -3169,6 +3285,8 @@
     document.getElementById('btn-bom-add-variety').addEventListener('click', () => openVarietyModal(null));
     const ingCatDefaults = {
       'Roti': { unit: 'pcs', current: '100', target: '120', min: '20', cost: '4.50' },
+      'Tortilla & Breads': { unit: 'pcs', current: '100', target: '150', min: '25', cost: '6.00' },
+      'Fries & Patties': { unit: 'pcs', current: '80', target: '120', min: '20', cost: '16.00' },
       'Sauces & Chutneys': { unit: 'kg', current: '2', target: '2.5', min: '0.3', cost: '240' },
       'Dairy & Cheese': { unit: 'g', current: '1000', target: '2000', min: '300', cost: '0.55' },
       'Fillings & Protein': { unit: 'g', current: '500', target: '1000', min: '100', cost: '0.50' },
@@ -3789,7 +3907,10 @@
                 renderAll();
               }
               if (cancelledOrd) {
-                showCancelledOrderPopup([cancelledOrd], 'Cancelled by Admin • Logged to Wastage Loss');
+                showCancelledOrderPopup(
+                  [cancelledOrd],
+                  isAdmin() ? 'Cancelled by Admin • Logged to Wastage Loss' : 'Cancelled at Counter • Logged to Wastage Loss'
+                );
               }
               showToast(`Order #${ordNum} cancelled & added to Wastage & Variance Loss!`);
             } catch (err) {

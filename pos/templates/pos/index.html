@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20270101a" />
+  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20270101b" />
 </head>
 <body class="{% if not is_admin %}role-cashier{% endif %}">
   <div class="app-shell">
@@ -61,7 +61,7 @@
                 <rect x="4" y="3" width="16" height="18" rx="2"/>
                 <path d="M8 8h8M8 12h8M8 16h5"/>
               </svg>
-              <span>Frankie Varieties</span>
+              <span>Menu Varieties</span>
             </span>
           </button>
 
@@ -89,7 +89,7 @@
                 <line x1="10" y1="8" x2="14" y2="8"/>
                 <line x1="18" y1="16" x2="22" y2="16"/>
               </svg>
-              <span>Frankie Recipes (BOM)</span>
+              <span>Recipes (BOM)</span>
             </span>
           </button>
 
@@ -184,7 +184,7 @@
                 <span class="eyebrow-text">LIVE COUNTER BILLING</span>
               </div>
               <h1 class="page-title">Create New Order</h1>
-              <p class="page-subtitle">Tap a Frankie to add to order. Stock availability is checked live.</p>
+              <p class="page-subtitle">Tap any Frankie, Jain Frankie, Quesadilla, Fries, or Burger to add. Stock availability is checked live.</p>
 
               <div class="pos-search-block">
                 <div class="pos-search-box-wrap" id="pos-search-box-wrap">
@@ -193,7 +193,7 @@
                       <circle cx="11" cy="11" r="8"/>
                       <path d="m21 21-4.3-4.3"/>
                     </svg>
-                    <input type="text" id="pos-search" class="search-input pos-search-input" placeholder="Search Frankie..." autocomplete="off" />
+                    <input type="text" id="pos-search" class="search-input pos-search-input" placeholder="Search Frankie, Jain Frankie, Quesadillas, Fries &amp; Burgers..." autocomplete="off" />
                     <button type="button" class="pos-search-clear hidden" id="btn-pos-search-clear" aria-label="Clear search">×</button>
                   </div>
                   <div class="pos-search-dropdown hidden" id="pos-search-dropdown"></div>
@@ -204,6 +204,10 @@
                   <button type="button" class="filter-pill" data-cat="Veg">Veg</button>
                   <button type="button" class="filter-pill" data-cat="Paneer &amp; Cheese">Paneer &amp; Cheese</button>
                   <button type="button" class="filter-pill" data-cat="Special">Special</button>
+                  <button type="button" class="filter-pill" data-cat="Jain Frankie">Jain Frankie</button>
+                  <button type="button" class="filter-pill" data-cat="Quesadillas">Quesadillas</button>
+                  <button type="button" class="filter-pill" data-cat="Fries">Fries</button>
+                  <button type="button" class="filter-pill" data-cat="Burgers">Burgers</button>
                 </div>
               </div>
             </div>
@@ -238,7 +242,7 @@
                 <table class="data-table pos-table">
                   <thead>
                     <tr>
-                      <th>FRANKIE NAME &amp; INGREDIENTS</th>
+                      <th>MENU ITEM &amp; INGREDIENTS</th>
                       <th>CATEGORY</th>
                       <th>CAN MAKE</th>
                       <th>PRICE</th>
@@ -512,14 +516,23 @@
         </div>
       </section>
 
-      <!-- TAB 3: Frankie Varieties -->
+      <!-- TAB 3: Menu Varieties (Frankies, Jain, Quesadillas, Fries & Burgers) -->
       <section class="tab-view" id="view-varieties" data-admin-only="1">
         <div class="page-header">
           <div>
-            <h1 class="page-title">Frankie Varieties &amp; Menu</h1>
-            <p class="page-subtitle">Manage Frankie menu items, selling prices, ingredients, and live preparation capacity.</p>
+            <h1 class="page-title" id="var-page-title">Menu Varieties &amp; Pricing</h1>
+            <p class="page-subtitle">Manage Frankies, Jain Frankies, Quesadillas, Fries, and Burgers with live stock capacity.</p>
           </div>
-          <button type="button" class="btn-primary" id="btn-add-variety">+ Add New Frankie</button>
+          <button type="button" class="btn-primary" id="btn-add-variety">+ Add New Item</button>
+        </div>
+
+        <div class="dish-group-bar" id="var-dish-pills" role="group" aria-label="Select Menu Variety Section">
+          <button type="button" class="dish-group-pill active" data-dish="All">All Varieties</button>
+          <button type="button" class="dish-group-pill" data-dish="Frankie">Frankies</button>
+          <button type="button" class="dish-group-pill" data-dish="Jain Frankie">Jain Frankies</button>
+          <button type="button" class="dish-group-pill" data-dish="Quesadillas">Quesadillas</button>
+          <button type="button" class="dish-group-pill" data-dish="Fries">Fries</button>
+          <button type="button" class="dish-group-pill" data-dish="Burgers">Burgers</button>
         </div>
 
         <div class="summary-grid-3">
@@ -544,7 +557,7 @@
                 <circle cx="11" cy="11" r="8"/>
                 <path d="m21 21-4.3-4.3"/>
               </svg>
-              <input type="text" id="var-search" class="search-input has-clear" placeholder="Search Frankie variety or ingredients..." autocomplete="off" />
+              <input type="text" id="var-search" class="search-input has-clear" placeholder="Search Frankie, Quesadilla, Fries, Burger or ingredients..." autocomplete="off" />
               <button type="button" class="pos-search-clear hidden" id="btn-var-search-clear" aria-label="Clear search">×</button>
             </div>
             <div class="pos-search-dropdown hidden" id="var-search-dropdown"></div>
@@ -567,6 +580,10 @@
               <button type="button" class="filter-pill" data-cat="Veg">Veg</button>
               <button type="button" class="filter-pill" data-cat="Paneer &amp; Cheese">Paneer &amp; Cheese</button>
               <button type="button" class="filter-pill" data-cat="Special">Special</button>
+              <button type="button" class="filter-pill" data-cat="Jain Frankie">Jain Frankie</button>
+              <button type="button" class="filter-pill" data-cat="Quesadillas">Quesadillas</button>
+              <button type="button" class="filter-pill" data-cat="Fries">Fries</button>
+              <button type="button" class="filter-pill" data-cat="Burgers">Burgers</button>
             </div>
           </div>
         </div>
@@ -576,7 +593,7 @@
             <table class="data-table varieties-table">
               <thead>
                 <tr>
-                  <th>FRANKIE ITEM</th>
+                  <th>MENU ITEM</th>
                   <th>CATEGORY</th>
                   <th>PRICE (₹)</th>
                   <th>CAN MAKE / AVAILABLE</th>
@@ -594,8 +611,8 @@
       <section class="tab-view" id="view-inventory" data-admin-only="1">
         <div class="page-header">
           <div>
-            <h1 class="page-title">Raw Material &amp; Stock Inventory</h1>
-            <p class="page-subtitle">Add stock deliveries, reconcile physical shelf counts, track wastage, and generate vendor restock lists.</p>
+            <h1 class="page-title" id="inv-page-title">Raw Material &amp; Stock Inventory</h1>
+            <p class="page-subtitle">Filter raw stock by Frankie, Quesadillas, Burgers, or Fries, record deliveries, wastage, and shelf counts.</p>
           </div>
           <div class="header-actions">
             <button type="button" class="btn-outline" id="btn-open-restock-list">
@@ -609,6 +626,14 @@
             </button>
             <button type="button" class="btn-primary" id="btn-add-ingredient">+ Add New Ingredient</button>
           </div>
+        </div>
+
+        <div class="dish-group-bar" id="inv-dish-pills" role="group" aria-label="Filter Stock Inventory by Dish Type">
+          <button type="button" class="dish-group-pill active" data-dish="All">All Stock</button>
+          <button type="button" class="dish-group-pill" data-dish="Frankie">Frankie</button>
+          <button type="button" class="dish-group-pill" data-dish="Quesadillas">Quesadillas</button>
+          <button type="button" class="dish-group-pill" data-dish="Burgers">Burgers</button>
+          <button type="button" class="dish-group-pill" data-dish="Fries">Fries</button>
         </div>
 
         <div class="summary-grid-3">
@@ -633,7 +658,7 @@
                 <circle cx="11" cy="11" r="8"/>
                 <path d="m21 21-4.3-4.3"/>
               </svg>
-              <input type="text" id="inv-search" class="search-input has-clear" placeholder="Search Roti, Paneer, Cheese, Supplier..." autocomplete="off" />
+              <input type="text" id="inv-search" class="search-input has-clear" placeholder="Search Roti, Tortilla, Fries, Patty, Paneer, Cheese, Supplier..." autocomplete="off" />
               <button type="button" class="pos-search-clear hidden" id="btn-inv-search-clear" aria-label="Clear search">×</button>
             </div>
             <div class="pos-search-dropdown hidden" id="inv-search-dropdown"></div>
@@ -670,19 +695,28 @@
         </div>
       </section>
 
-      <!-- TAB 5: Frankie Recipes (BOM) -->
+      <!-- TAB 5: Menu Recipes (BOM) -->
       <section class="tab-view" id="view-bom" data-admin-only="1">
         <div class="page-header">
           <div>
-            <h1 class="page-title">Frankie Recipes &amp; Stock Mapping</h1>
-            <p class="page-subtitle">Define exact ingredient quantities used in 1 unit of each Frankie for automatic deduction.</p>
+            <h1 class="page-title">Menu Recipes &amp; Stock Mapping</h1>
+            <p class="page-subtitle">Define exact ingredient quantities used per 1 Frankie, Jain Frankie, Quesadilla, Fries, or Burger.</p>
           </div>
-          <button type="button" class="btn-primary" id="btn-bom-add-variety">+ Add New Frankie Item</button>
+          <button type="button" class="btn-primary" id="btn-bom-add-variety">+ Add New Menu Item</button>
+        </div>
+
+        <div class="dish-group-bar" id="bom-dish-pills" role="group" aria-label="Filter Recipes by Menu Section">
+          <button type="button" class="dish-group-pill active" data-dish="All">All Recipes</button>
+          <button type="button" class="dish-group-pill" data-dish="Frankie">Frankies</button>
+          <button type="button" class="dish-group-pill" data-dish="Jain Frankie">Jain Frankies</button>
+          <button type="button" class="dish-group-pill" data-dish="Quesadillas">Quesadillas</button>
+          <button type="button" class="dish-group-pill" data-dish="Fries">Fries</button>
+          <button type="button" class="dish-group-pill" data-dish="Burgers">Burgers</button>
         </div>
 
         <div class="bom-layout">
           <div class="bom-sidebar">
-            <div class="bom-col-label">SELECT FRANKIE TO CONFIGURE</div>
+            <div class="bom-col-label">SELECT ITEM TO CONFIGURE</div>
             <div class="bom-list" id="bom-variety-list"></div>
           </div>
 
@@ -1186,6 +1220,10 @@
               <option value="Veg">Veg</option>
               <option value="Paneer &amp; Cheese">Paneer &amp; Cheese</option>
               <option value="Special">Special</option>
+              <option value="Jain Frankie">Jain Frankie</option>
+              <option value="Quesadillas">Quesadillas</option>
+              <option value="Fries">Fries</option>
+              <option value="Burgers">Burgers</option>
             </select>
           </div>
           <div class="form-group">
@@ -1327,6 +1365,8 @@
             <label class="form-label" for="ing-category">Category</label>
             <select id="ing-category" class="form-input">
               <option value="Roti">Roti</option>
+              <option value="Tortilla &amp; Breads">Tortilla &amp; Breads</option>
+              <option value="Fries &amp; Patties">Fries &amp; Patties</option>
               <option value="Fillings &amp; Protein">Fillings &amp; Protein</option>
               <option value="Dairy &amp; Cheese">Dairy &amp; Cheese</option>
               <option value="Sauces &amp; Chutneys">Sauces &amp; Chutneys</option>
@@ -1637,8 +1677,8 @@
   {{ initial_payments_report|json_script:"initial-payments-report" }}
   {{ initial_tracker_order|json_script:"initial-tracker-order" }}
   {{ firebase_web_config|json_script:"firebase-web-config" }}
-  <script type="module" src="{% static 'pos/js/firebase_auth.js' %}?v=20270101a"></script>
-  <script src="{% static 'pos/js/upi_qr.js' %}?v=20270101a"></script>
-  <script src="{% static 'pos/js/app.js' %}?v=20270101a"></script>
+  <script type="module" src="{% static 'pos/js/firebase_auth.js' %}?v=20270101b"></script>
+  <script src="{% static 'pos/js/upi_qr.js' %}?v=20270101b"></script>
+  <script src="{% static 'pos/js/app.js' %}?v=20270101b"></script>
 </body>
 </html>

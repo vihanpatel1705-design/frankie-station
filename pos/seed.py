@@ -3,6 +3,7 @@ import uuid
 from django.db import transaction
 from django.utils import timezone
 
+from .catalog_data import sync_full_menu_into_pos_db
 from .models import (
     CustomerFeedback,
     FrankieVariety,
@@ -296,3 +297,5 @@ def seed_demo_data(force=False):
         'Preparing',
         [('Classic Chesse Overload Frankie', 1)],
     )
+
+    sync_full_menu_into_pos_db()

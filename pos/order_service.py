@@ -16,29 +16,24 @@ from .models import (
     format_num,
     round_half_up,
 )
+from .catalog_data import (
+    IMAGE_SLUG_BY_NAME,
+    LEGACY_BESTSELLERS,
+    LEGACY_DESCRIPTIONS,
+    MENU_BOARD_ITEMS,
+)
 from .seed import build_deduction_text
 
-IMAGE_SLUG_BY_NAME = {
-    'Classic Veg Aloo Frankie': 'classic-veg-aloo.jpg',
-    'Schezwan Paneer Frankie': 'schezwan-paneer.jpg',
-    'Cheese Mayo Veg Frankie': 'cheese-mayo-veg.jpg',
-    'Tandoori Aloo Tikki Frankie': 'tandoori-aloo-tikki.jpg',
-    'Classic Chesse Overload Frankie': 'cheese-overload.jpg',
-    'Franki Station Special': 'station-special.jpg',
-    'Classic Veg Frankie': 'classic-veg.jpg',
-}
-
 DEFAULT_DESCRIPTIONS = {
-    'Classic Veg Aloo Frankie': 'Butter-toasted roti filled with spiced potato masala, crunchy cabbage & onions, tangy mint chutney & eggless garlic mayo.',
-    'Schezwan Paneer Frankie': 'Soft malai paneer cubes tossed in fiery Schezwan sauce with crisp shredded veggies, fresh mint chutney & toasted butter wrap.',
-    'Cheese Mayo Veg Frankie': 'Creamy eggless garlic mayo and melted grated cheese layered generously over spiced aloo masala and crunchy slaw.',
-    'Tandoori Aloo Tikki Frankie': 'Smoky aloo tikki masala paired with spicy Schezwan kick, cooling mint coriander chutney, creamy mayo & toasted wrap.',
-    'Classic Chesse Overload Frankie': 'Pure melted cheese heaven wrapped with crunchy cabbage, red onions and our signature tangy street-style masala.',
-    'Franki Station Special': 'Our #1 bestseller! Grilled malai paneer cubes + loaded melted cheese, crunchy slaw and extra signature Frankie masala.',
-    'Classic Veg Frankie': 'Traditional Mumbai-style potato masala roll seasoned with signature Frankie spice mix and rich salted butter.',
+    **LEGACY_DESCRIPTIONS,
+    **{it['name']: it['description'] for it in MENU_BOARD_ITEMS},
 }
 
-BESTSELLER_NAMES = {'Classic Veg Aloo Frankie', 'Schezwan Paneer Frankie', 'Franki Station Special'}
+BESTSELLER_NAMES = set(LEGACY_BESTSELLERS) | {
+    it['name'] for it in MENU_BOARD_ITEMS if it.get('is_bestseller')
+}
+
+META_BY_NAME = {it['name']: it for it in MENU_BOARD_ITEMS}
 
 
 class OrderActionError(Exception):
@@ -73,6 +68,14 @@ def get_or_create_meta(for_update=False):
 def image_name_for_variety(name, category):
     if name in IMAGE_SLUG_BY_NAME:
         return IMAGE_SLUG_BY_NAME[name]
+    if category == 'Jain Frankie':
+        return 'jain-frankie.jpg'
+    if category == 'Quesadillas':
+        return 'quesadilla.jpg'
+    if category == 'Fries':
+        return 'fries.jpg'
+    if category == 'Burgers':
+        return 'burger.jpg'
     if category == 'Special':
         return 'station-special.jpg'
     if category == 'Paneer & Cheese':
@@ -109,15 +112,25 @@ def serialize_customer_menu():
             except ValueError:
                 raw_url = ''
         img_slug = image_name_for_variety(v.name, v.category)
+        meta_row = META_BY_NAME.get(v.name)
         low_ing = 'cheese' if v.category == 'Paneer & Cheese' else 'veg'
-        spice_tag = 'Spicy' if 'schezwan' in v.name.lower() or 'tandoori' in v.name.lower() else ('Mild' if low_ing == 'cheese' else 'Medium')
+        spice_tag = (
+            meta_row['spice_tag']
+            if meta_row
+            else ('Spicy' if 'schezwan' in v.name.lower() or 'tandoori' in v.name.lower() or 'chilli' in v.name.lower() or 'peri peri' in v.name.lower() else ('Mild' if low_ing == 'cheese' else 'Medium'))
+        )
+        prep_mins = (
+            meta_row['prep_minutes']
+            if meta_row
+            else (12 if v.category in ('Special', 'Quesadillas') else (10 if v.category in ('Paneer & Cheese', 'Jain Frankie') else 8))
+        )
         items.append({
             'id': v.id,
             'name': v.name,
             'category': v.category,
             'description': DEFAULT_DESCRIPTIONS.get(
                 v.name,
-                'Freshly rolled vegetarian Frankie wrap grilled with salted butter and signature spices.',
+                'Freshly prepared 100% Pure Veg Frankie Station specialty with house-crafted spices.',
             ),
             'ingredients_text': ings_summary,
             'selling_price': int(v.selling_price),
@@ -125,7 +138,7 @@ def serialize_customer_menu():
             'image_url': raw_url if raw_url.startswith(('http://', 'https://')) else '',
             'available_qty': can_make,
             'is_bestseller': v.name in BESTSELLER_NAMES,
-            'prep_minutes': 12 if v.category == 'Special' else (10 if v.category == 'Paneer & Cheese' else 8),
+            'prep_minutes': prep_mins,
             'spice_tag': spice_tag,
         })
 
