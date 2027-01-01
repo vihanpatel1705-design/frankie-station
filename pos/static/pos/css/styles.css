@@ -491,8 +491,15 @@ body.role-cashier [data-admin-only="1"] {
   background: #ffffff;
   border: 1px solid var(--border-color);
   border-radius: 16px;
-  padding: 20px 24px;
+  padding: 26px 26px 32px;
   box-shadow: var(--shadow-card);
+  min-height: 550px;
+  display: flex;
+  flex-direction: column;
+}
+
+.pos-banner-status-row {
+  margin-top: 14px;
 }
 
 .eyebrow-row {
@@ -515,10 +522,10 @@ body.role-cashier [data-admin-only="1"] {
 }
 
 .pos-search-block {
-  margin-top: 14px;
+  margin-top: 18px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 
 .search-wrap {
@@ -530,7 +537,7 @@ body.role-cashier [data-admin-only="1"] {
 .pos-search-box-wrap {
   position: relative;
   width: 100%;
-  max-width: 540px;
+  max-width: 100%;
 }
 
 .filter-search-box-wrap {
@@ -549,16 +556,17 @@ body.role-cashier [data-admin-only="1"] {
 }
 
 .pos-search-wrap .search-svg {
-  left: 14px;
-  width: 17px;
-  height: 17px;
+  left: 16px;
+  width: 19px;
+  height: 19px;
 }
 
 .pos-search-wrap .pos-search-input {
-  height: 44px;
-  padding: 0 38px 0 40px;
-  border-radius: 12px;
-  font-size: 14px;
+  height: 54px;
+  padding: 0 44px 0 46px;
+  border-radius: 14px;
+  font-size: 15px;
+  border-width: 1.5px;
 }
 
 .pos-search-clear {
@@ -6156,6 +6164,10 @@ html[data-theme='dark'] .pay-cat-card {
 
 .kanban-search-wrap {
   width: 240px;
+}
+
+#order-lists-kitchen-card {
+  margin-bottom: 16px;
 }
 
 .kanban-board-wrap {

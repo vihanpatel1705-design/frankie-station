@@ -393,7 +393,8 @@ class FirebaseAuthAndRoleTests(TestCase):
         self.assertContains(home_res, 'Cashier')
         self.assertContains(home_res, 'btn-pos-settings')
         self.assertContains(home_res, 'modal-pos-settings')
-        self.assertContains(home_res, 'pos-pagination-bar')
+        self.assertContains(home_res, 'view-order-lists')
+        self.assertContains(home_res, 'pos-search-dropdown')
         self.assertContains(home_res, 'pos-top-selling-card')
         self.assertContains(home_res, 'data-theme-opt="dark"')
         self.assertContains(home_res, 'data-theme-opt="beige"')
@@ -1876,12 +1877,19 @@ class PaymentsReportTests(TestCase):
         css_src = (static_root / 'css' / 'styles.css').read_text(encoding='utf-8')
         html_src = (tmpl_root / 'index.html').read_text(encoding='utf-8')
 
-        # Order Lists sidebar nav right under POS & Orders & Kanban Board only inside Order Lists
+        # Order Lists sidebar nav right under POS & Orders; Kitchen Queue & Kanban Board live in Order Lists (NOT in POS & Orders)
         self.assertIn('data-tab="order-lists"', html_src)
         self.assertIn('id="view-order-lists"', html_src)
         self.assertIn('id="kanban-board"', html_src)
+        self.assertIn('id="order-lists-kitchen-card"', html_src)
         self.assertLess(html_src.index('data-tab="pos"'), html_src.index('data-tab="order-lists"'))
         self.assertLess(html_src.index('data-tab="order-lists"'), html_src.index('data-tab="dashboard"'))
+        pos_section = html_src[html_src.index('id="view-pos"') : html_src.index('id="view-dashboard"')]
+        ol_section = html_src[html_src.index('id="view-order-lists"') :]
+        self.assertNotIn('id="pos-menu-tbody"', pos_section)
+        self.assertNotIn('id="kitchen-queue-list"', pos_section)
+        self.assertIn('id="kitchen-queue-list"', ol_section)
+        self.assertIn('id="kanban-board"', ol_section)
         self.assertNotIn('id="view-tracker"', html_src)
         self.assertNotIn('js-track-order', js_src)
         self.assertIn('function renderOrderListsBoard(', js_src)

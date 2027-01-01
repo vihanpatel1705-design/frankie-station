@@ -645,60 +645,12 @@
     }
   }
 
-  function renderPosView() {
-    document.getElementById('pos-veg-count').textContent = `${state.stats.total_varieties || state.varieties.length} Pure Veg Menu Items`;
-    document.getElementById('pos-today-sales').textContent = `₹${state.stats.today_revenue}`;
-
-    const q = ui.posSearch.trim().toLowerCase();
-    const list = state.varieties.filter((v) => {
-      const catOk = ui.posCat === 'All' || v.category === ui.posCat;
-      const textOk =
-        !q ||
-        v.name.toLowerCase().includes(q) ||
-        v.ingredients_summary.toLowerCase().includes(q) ||
-        v.category.toLowerCase().includes(q);
-      return catOk && textOk;
-    });
-
-    const totalPages = Math.max(1, Math.ceil(list.length / POS_PAGE_SIZE));
-    if (ui.posPage > totalPages) ui.posPage = totalPages;
-    if (ui.posPage < 1) ui.posPage = 1;
-    const startIdx = (ui.posPage - 1) * POS_PAGE_SIZE;
-    const pageItems = list.slice(startIdx, startIdx + POS_PAGE_SIZE);
-
-    const tbody = document.getElementById('pos-menu-tbody');
-    if (!list.length) {
-      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#94a3b8;padding:28px;">No Frankie varieties match your filter.</td></tr>`;
-    } else {
-      tbody.innerHTML = pageItems
-        .map((v) => {
-          const capClass = v.can_make <= 0 ? 'out' : v.can_make <= 5 ? 'low' : '';
-          const capLabel = v.can_make <= 0 ? '• Out of Stock' : `• Can make: ${v.can_make}`;
-          return `
-            <tr data-id="${v.id}" class="${ui.highlightedVarietyId === v.id ? 'is-highlighted-row' : ''}">
-              <td>
-                <div class="item-name-main">${escapeHtml(v.name)}</div>
-              </td>
-              <td><span class="cat-badge">${escapeHtml(v.category)}</span></td>
-              <td><span class="can-make-pill ${capClass}">${capLabel}</span></td>
-              <td class="price-cell">₹${v.selling_price}</td>
-              <td class="text-right">
-                <button type="button" class="btn-sm-orange js-pos-add" data-id="${v.id}" ${v.can_make <= 0 ? 'disabled' : ''}>
-                  + Add to Tray
-                </button>
-              </td>
-            </tr>
-          `;
-        })
-        .join('');
-    }
-
-    renderPosPagination(list.length, totalPages, startIdx, pageItems.length);
-
-    // Kitchen Queue (keep existing)
-    const preparing = state.orders.filter((o) => o.status === 'Preparing');
-    document.getElementById('kitchen-active-badge').textContent = `${preparing.length} active`;
+  function renderKitchenQueue() {
+    const preparing = (state && Array.isArray(state.orders) ? state.orders : []).filter((o) => o.status === 'Preparing');
+    const badgeEl = document.getElementById('kitchen-active-badge');
+    if (badgeEl) badgeEl.textContent = `${preparing.length} active`;
     const kList = document.getElementById('kitchen-queue-list');
+    if (!kList) return;
     if (!preparing.length) {
       kList.innerHTML = `<div style="color:#94a3b8;font-size:13px;padding:8px 0;">All orders handed over! Kitchen queue is clear.</div>`;
     } else {
@@ -720,6 +672,71 @@
         )
         .join('');
     }
+  }
+
+  function renderPosView() {
+    const vegCountEl = document.getElementById('pos-veg-count');
+    if (vegCountEl) {
+      vegCountEl.textContent = `${state.stats.total_varieties || state.varieties.length} Pure Veg Menu Items`;
+    }
+    const todaySalesEl = document.getElementById('pos-today-sales');
+    if (todaySalesEl) {
+      todaySalesEl.textContent = `₹${state.stats.today_revenue}`;
+    }
+
+    const q = ui.posSearch.trim().toLowerCase();
+    const list = state.varieties.filter((v) => {
+      const catOk = ui.posCat === 'All' || v.category === ui.posCat;
+      const textOk =
+        !q ||
+        v.name.toLowerCase().includes(q) ||
+        v.ingredients_summary.toLowerCase().includes(q) ||
+        v.category.toLowerCase().includes(q);
+      return catOk && textOk;
+    });
+
+    const tbody = document.getElementById('pos-menu-tbody');
+    if (tbody) {
+      const totalPages = Math.max(1, Math.ceil(list.length / POS_PAGE_SIZE));
+      if (ui.posPage > totalPages) ui.posPage = totalPages;
+      if (ui.posPage < 1) ui.posPage = 1;
+      const startIdx = (ui.posPage - 1) * POS_PAGE_SIZE;
+      const pageItems = list.slice(startIdx, startIdx + POS_PAGE_SIZE);
+
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#94a3b8;padding:28px;">No Frankie varieties match your filter.</td></tr>`;
+      } else {
+        tbody.innerHTML = pageItems
+          .map((v) => {
+            const capClass = v.can_make <= 0 ? 'out' : v.can_make <= 5 ? 'low' : '';
+            const capLabel = v.can_make <= 0 ? '• Out of Stock' : `• Can make: ${v.can_make}`;
+            return `
+              <tr data-id="${v.id}" class="${ui.highlightedVarietyId === v.id ? 'is-highlighted-row' : ''}">
+                <td>
+                  <div class="item-name-main">${escapeHtml(v.name)}</div>
+                </td>
+                <td><span class="cat-badge">${escapeHtml(v.category)}</span></td>
+                <td><span class="can-make-pill ${capClass}">${capLabel}</span></td>
+                <td class="price-cell">₹${v.selling_price}</td>
+                <td class="text-right">
+                  <button type="button" class="btn-sm-orange js-pos-add" data-id="${v.id}" ${v.can_make <= 0 ? 'disabled' : ''}>
+                    + Add to Tray
+                  </button>
+                </td>
+              </tr>
+            `;
+          })
+          .join('');
+      }
+      renderPosPagination(list.length, totalPages, startIdx, pageItems.length);
+    }
+
+    const posDd = document.getElementById('pos-search-dropdown');
+    if (posDd && !posDd.classList.contains('hidden')) {
+      renderPosSearchDropdown();
+    }
+
+    renderKitchenQueue();
   }
 
   function buildPageTokens(current, total) {
@@ -775,6 +792,7 @@
     headingMatch,
     formatMeta,
     allowQuickAdd = false,
+    maxItems = 8,
   }) {
     const trimmed = String(query || '').trim();
     if (clearBtnEl) {
@@ -782,8 +800,8 @@
     }
     if (!dropdownEl) return;
 
-    const shown = items.slice(0, trimmed ? 8 : 5);
-    const hintLabel = trimmed ? `${headingMatch} (${items.length})` : headingAll;
+    const shown = items.slice(0, maxItems);
+    const hintLabel = trimmed ? `${headingMatch} (${items.length})` : `${headingAll} (${items.length})`;
 
     if (!shown.length) {
       dropdownEl.innerHTML = `<div class="pos-search-dd-empty">${escapeHtml(emptyText)} "${escapeHtml(trimmed)}"</div>`;
@@ -818,6 +836,8 @@
 
     const q = ui.posSearch.trim().toLowerCase();
     const matches = state.varieties.filter((v) => {
+      const catOk = ui.posCat === 'All' || v.category === ui.posCat;
+      if (!catOk) return false;
       if (!q) return true;
       return (
         v.name.toLowerCase().includes(q) ||
@@ -825,16 +845,18 @@
         v.category.toLowerCase().includes(q)
       );
     });
+    const activeCatHeading = ui.posCat === 'All' ? 'All Menu Items' : `${ui.posCat} Menu`;
     renderSuggestionDropdown({
       dropdownEl: dd,
       clearBtnEl: clearBtn,
       query: ui.posSearch,
       items: matches,
-      emptyText: 'No Frankie matches',
-      headingAll: 'Quick Frankie Suggestions',
-      headingMatch: 'Matching Frankies',
+      emptyText: 'No menu item matches',
+      headingAll: activeCatHeading,
+      headingMatch: `Matching ${ui.posCat === 'All' ? 'Menu Items' : ui.posCat}`,
       formatMeta: (v) => `${v.category} • ₹${v.selling_price} • ${v.can_make > 0 ? `${v.can_make} left` : 'Out of stock'}`,
       allowQuickAdd: true,
+      maxItems: matches.length || 75,
     });
   }
 
@@ -940,24 +962,18 @@
       );
     }
     if (targetIdx < 0) {
-      showToast(`${varietyName || 'Frankie'} is not currently in the active menu`, true);
+      showToast(`${varietyName || 'Item'} is not currently in the active menu`, true);
       return;
     }
 
     const target = state.varieties[targetIdx];
     ui.posCat = 'All';
-    ui.posSearch = '';
+    ui.posSearch = target.name || '';
     const posSearchEl = document.getElementById('pos-search');
-    if (posSearchEl) posSearchEl.value = '';
-    const posSearchDd = document.getElementById('pos-search-dropdown');
-    if (posSearchDd) posSearchDd.classList.add('hidden');
+    if (posSearchEl) posSearchEl.value = ui.posSearch;
     document.querySelectorAll('#pos-category-pills .filter-pill').forEach((p) => {
       p.classList.toggle('active', p.dataset.cat === 'All');
     });
-
-    ui.posPage = Math.floor(targetIdx / POS_PAGE_SIZE) + 1;
-    ui.highlightedVarietyId = target.id;
-    if (highlightRowTimer) clearTimeout(highlightRowTimer);
 
     if (ui.activeTab !== 'pos') {
       switchTab('pos');
@@ -965,15 +981,10 @@
       renderPosView();
     }
 
-    const rowEl = document.querySelector(`#pos-menu-tbody tr[data-id="${target.id}"]`);
-    if (rowEl) {
-      rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-    highlightRowTimer = setTimeout(() => {
-      ui.highlightedVarietyId = null;
-      const stale = document.querySelector('#pos-menu-tbody tr.is-highlighted-row');
-      if (stale) stale.classList.remove('is-highlighted-row');
-    }, 2400);
+    renderPosSearchDropdown();
+    const posSearchDd = document.getElementById('pos-search-dropdown');
+    if (posSearchDd) posSearchDd.classList.remove('hidden');
+    if (posSearchEl) posSearchEl.focus();
   }
 
   let selectedOnlineMethod = 'UPI (GPay)';
@@ -2625,16 +2636,22 @@
         document.querySelectorAll('#pos-category-pills .filter-pill').forEach((p) => p.classList.toggle('active', p.dataset.cat === 'All'));
         renderPosView();
       },
-      onQuickAdd: (id) => addToTray(id),
+      onQuickAdd: (id) => addToTray(id, true),
     });
 
     document.getElementById('pos-category-pills').addEventListener('click', (e) => {
+      e.stopPropagation();
       const pill = e.target.closest('.filter-pill');
       if (!pill) return;
       ui.posCat = pill.dataset.cat;
       ui.posPage = 1;
       document.querySelectorAll('#pos-category-pills .filter-pill').forEach((p) => p.classList.toggle('active', p === pill));
       renderPosView();
+      renderPosSearchDropdown();
+      const posDd = document.getElementById('pos-search-dropdown');
+      if (posDd) posDd.classList.remove('hidden');
+      const posInp = document.getElementById('pos-search');
+      if (posInp) posInp.focus();
     });
     const pagBar = document.getElementById('pos-pagination-bar');
     if (pagBar) {

@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20270101g" />
+  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20270101h" />
 </head>
 <body class="{% if not is_admin %}role-cashier{% endif %}">
   <div class="app-shell">
@@ -189,16 +189,52 @@
       <section class="tab-view active" id="view-pos">
         <div class="pos-layout">
           <div class="pos-left">
-            <!-- Header Banner Card -->
-            <div class="pos-banner-card">
+            <!-- Merged Tall Create New Order Card -->
+            <div class="pos-banner-card pos-banner-expanded">
               <div class="eyebrow-row">
                 <span class="eyebrow-flame">🔥</span>
                 <span class="eyebrow-text">LIVE COUNTER BILLING</span>
               </div>
               <h1 class="page-title">Create New Order</h1>
-              <p class="page-subtitle">Tap any Frankie, Jain Frankie, Quesadilla, Fries, or Burger to add. Stock availability is checked live.</p>
+              <p class="page-subtitle">Tap any category above or click the search bar to find Frankies, Jain Frankies, Quesadillas, Fries &amp; Burgers.</p>
 
+              <!-- Merged Status Info Pills Inside Create New Order -->
+              <div class="status-pills-row pos-banner-status-row">
+                <div class="status-chip">
+                  <span class="dot-emerald"></span>
+                  <span id="pos-veg-count">3 Pure Veg Frankies</span>
+                </div>
+                <div class="status-chip">
+                  <span class="chip-bolt">⚡</span>
+                  <span>Auto-Stock Deduction Active</span>
+                </div>
+                <div class="status-chip">
+                  <svg class="chip-cash-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="2" y="6" width="20" height="12" rx="2"/>
+                    <circle cx="12" cy="12" r="2"/>
+                    <path d="M6 12h.01M18 12h.01"/>
+                  </svg>
+                  <span>Today's Sales: <strong id="pos-today-sales">₹4754</strong></span>
+                </div>
+                <button type="button" class="status-chip status-chip-sync" id="btn-cloud-sync-status" title="Check live Customer App sync status">
+                  <span class="sync-dot" id="cloud-sync-dot"></span>
+                  <span id="cloud-sync-label">App Sync: Checking...</span>
+                </button>
+              </div>
+
+              <!-- Category Pills Above Enlarged Search Bar -->
               <div class="pos-search-block">
+                <div class="pill-group pos-pills" id="pos-category-pills">
+                  <button type="button" class="filter-pill active" data-cat="All">All</button>
+                  <button type="button" class="filter-pill" data-cat="Veg">Veg</button>
+                  <button type="button" class="filter-pill" data-cat="Paneer &amp; Cheese">Paneer &amp; Cheese</button>
+                  <button type="button" class="filter-pill" data-cat="Special">Special</button>
+                  <button type="button" class="filter-pill" data-cat="Jain Frankie">Jain Frankie</button>
+                  <button type="button" class="filter-pill" data-cat="Quesadillas">Quesadillas</button>
+                  <button type="button" class="filter-pill" data-cat="Fries">Fries</button>
+                  <button type="button" class="filter-pill" data-cat="Burgers">Burgers</button>
+                </div>
+
                 <div class="pos-search-box-wrap" id="pos-search-box-wrap">
                   <div class="search-wrap pos-search-wrap">
                     <svg class="search-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -210,76 +246,7 @@
                   </div>
                   <div class="pos-search-dropdown hidden" id="pos-search-dropdown"></div>
                 </div>
-
-                <div class="pill-group pos-pills" id="pos-category-pills">
-                  <button type="button" class="filter-pill active" data-cat="All">All</button>
-                  <button type="button" class="filter-pill" data-cat="Veg">Veg</button>
-                  <button type="button" class="filter-pill" data-cat="Paneer &amp; Cheese">Paneer &amp; Cheese</button>
-                  <button type="button" class="filter-pill" data-cat="Special">Special</button>
-                  <button type="button" class="filter-pill" data-cat="Jain Frankie">Jain Frankie</button>
-                  <button type="button" class="filter-pill" data-cat="Quesadillas">Quesadillas</button>
-                  <button type="button" class="filter-pill" data-cat="Fries">Fries</button>
-                  <button type="button" class="filter-pill" data-cat="Burgers">Burgers</button>
-                </div>
               </div>
-            </div>
-
-            <!-- Status Info Pills -->
-            <div class="status-pills-row">
-              <div class="status-chip">
-                <span class="dot-emerald"></span>
-                <span id="pos-veg-count">3 Pure Veg Frankies</span>
-              </div>
-              <div class="status-chip">
-                <span class="chip-bolt">⚡</span>
-                <span>Auto-Stock Deduction Active</span>
-              </div>
-              <div class="status-chip">
-                <svg class="chip-cash-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="2" y="6" width="20" height="12" rx="2"/>
-                  <circle cx="12" cy="12" r="2"/>
-                  <path d="M6 12h.01M18 12h.01"/>
-                </svg>
-                <span>Today's Sales: <strong id="pos-today-sales">₹4754</strong></span>
-              </div>
-              <button type="button" class="status-chip status-chip-sync" id="btn-cloud-sync-status" title="Check live Customer App sync status">
-                <span class="sync-dot" id="cloud-sync-dot"></span>
-                <span id="cloud-sync-label">App Sync: Checking...</span>
-              </button>
-            </div>
-
-            <!-- Menu Table Card -->
-            <div class="card table-card">
-              <div class="table-scroll">
-                <table class="data-table pos-table">
-                  <thead>
-                    <tr>
-                      <th>MENU ITEM</th>
-                      <th>CATEGORY</th>
-                      <th>CAN MAKE</th>
-                      <th>PRICE</th>
-                      <th class="text-right">ACTION</th>
-                    </tr>
-                  </thead>
-                  <tbody id="pos-menu-tbody"></tbody>
-                </table>
-              </div>
-            </div>
-
-            <!-- Modern Pagination Bar -->
-            <div class="pos-pagination-bar hidden" id="pos-pagination-bar" aria-label="Menu Pagination"></div>
-
-            <!-- Kitchen Queue Card -->
-            <div class="card kitchen-card">
-              <div class="kitchen-header">
-                <div class="kitchen-header-left">
-                  <span class="dot-amber"></span>
-                  <span class="kitchen-title">Kitchen Queue (Preparing)</span>
-                  <span class="badge-amber" id="kitchen-active-badge">1 active</span>
-                </div>
-                <span class="kitchen-hint">Mark ready once handed over</span>
-              </div>
-              <div class="kitchen-list" id="kitchen-queue-list"></div>
             </div>
           </div>
 
@@ -1228,6 +1195,19 @@
           </div>
         </div>
 
+        <!-- Kitchen Queue Card (Preparing) at Top of Order Lists -->
+        <div class="card kitchen-card" id="order-lists-kitchen-card">
+          <div class="kitchen-header">
+            <div class="kitchen-header-left">
+              <span class="dot-amber"></span>
+              <span class="kitchen-title">Kitchen Queue (Preparing)</span>
+              <span class="badge-amber" id="kitchen-active-badge">1 active</span>
+            </div>
+            <span class="kitchen-hint">Mark ready once handed over</span>
+          </div>
+          <div class="kitchen-list" id="kitchen-queue-list"></div>
+        </div>
+
         <div class="kanban-board-wrap">
           <div class="kanban-board" id="kanban-board"></div>
         </div>
@@ -1713,8 +1693,8 @@
   {{ initial_payments_report|json_script:"initial-payments-report" }}
   {{ initial_tracker_order|json_script:"initial-tracker-order" }}
   {{ firebase_web_config|json_script:"firebase-web-config" }}
-  <script type="module" src="{% static 'pos/js/firebase_auth.js' %}?v=20270101g"></script>
-  <script src="{% static 'pos/js/upi_qr.js' %}?v=20270101g"></script>
-  <script src="{% static 'pos/js/app.js' %}?v=20270101g"></script>
+  <script type="module" src="{% static 'pos/js/firebase_auth.js' %}?v=20270101h"></script>
+  <script src="{% static 'pos/js/upi_qr.js' %}?v=20270101h"></script>
+  <script src="{% static 'pos/js/app.js' %}?v=20270101h"></script>
 </body>
 </html>
