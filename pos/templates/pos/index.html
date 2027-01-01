@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20270101b" />
+  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20270101d" />
 </head>
 <body class="{% if not is_admin %}role-cashier{% endif %}">
   <div class="app-shell">
@@ -495,12 +495,20 @@
           <div class="card panel-card">
             <div class="panel-header">
               <div>
-                <h2 class="panel-title">Live Frankie Capacity</h2>
-                <p class="panel-subtitle">Max Frankies you can make with current raw stock</p>
+                <h2 class="panel-title">Live Menu Capacity</h2>
+                <p class="panel-subtitle">Max servings you can make with current raw stock</p>
               </div>
               <button type="button" class="link-orange" id="btn-dash-edit-recipes" data-admin-only="1">Edit Recipes →</button>
             </div>
-            <div class="capacity-list" id="dash-capacity-list"></div>
+            <div class="dash-cap-pills" id="dash-cap-pills" role="group" aria-label="Filter capacity by menu section">
+              <button type="button" class="dash-cap-pill active" data-dish="All">All</button>
+              <button type="button" class="dash-cap-pill" data-dish="Frankie">Frankies</button>
+              <button type="button" class="dash-cap-pill" data-dish="Jain Frankie">Jain</button>
+              <button type="button" class="dash-cap-pill" data-dish="Quesadillas">Quesadillas</button>
+              <button type="button" class="dash-cap-pill" data-dish="Fries">Fries</button>
+              <button type="button" class="dash-cap-pill" data-dish="Burgers">Burgers</button>
+            </div>
+            <div class="capacity-list dash-capacity-scroll" id="dash-capacity-list"></div>
           </div>
         </div>
 
@@ -1677,8 +1685,8 @@
   {{ initial_payments_report|json_script:"initial-payments-report" }}
   {{ initial_tracker_order|json_script:"initial-tracker-order" }}
   {{ firebase_web_config|json_script:"firebase-web-config" }}
-  <script type="module" src="{% static 'pos/js/firebase_auth.js' %}?v=20270101b"></script>
-  <script src="{% static 'pos/js/upi_qr.js' %}?v=20270101b"></script>
-  <script src="{% static 'pos/js/app.js' %}?v=20270101b"></script>
+  <script type="module" src="{% static 'pos/js/firebase_auth.js' %}?v=20270101d"></script>
+  <script src="{% static 'pos/js/upi_qr.js' %}?v=20270101d"></script>
+  <script src="{% static 'pos/js/app.js' %}?v=20270101d"></script>
 </body>
 </html>

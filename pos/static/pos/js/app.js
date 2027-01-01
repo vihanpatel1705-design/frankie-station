@@ -45,6 +45,7 @@
     invCat: 'All',
     invDishGroup: 'All',
     invStatusFilter: 'All',
+    dashCapDishGroup: 'All',
     bomDishGroup: 'All',
     selectedBomId: null,
     logFilter: 'All',
@@ -1223,23 +1224,35 @@
         .join('')}</div>`;
     }
 
-    document.getElementById('dash-capacity-list').innerHTML = state.varieties
-      .map((v) => {
-        const pct = Math.min(100, Math.max(v.can_make > 0 ? 4 : 0, (v.can_make / 140) * 100));
-        const cls = v.can_make <= 0 ? 'out' : v.can_make <= 5 ? 'low' : '';
-        return `
+    document.querySelectorAll('#dash-cap-pills .dash-cap-pill').forEach((b) => {
+      b.classList.toggle('active', b.dataset.dish === ui.dashCapDishGroup);
+    });
+    const capItems = state.varieties.filter((v) => matchesDishGroup(v.category, ui.dashCapDishGroup));
+    const unitForCap = (cat) => {
+      if (cat === 'Quesadillas') return 'quesadillas';
+      if (cat === 'Fries') return 'fries';
+      if (cat === 'Burgers') return 'burgers';
+      return 'frankies';
+    };
+    document.getElementById('dash-capacity-list').innerHTML = capItems.length
+      ? capItems
+          .map((v) => {
+            const pct = Math.min(100, Math.max(v.can_make > 0 ? 4 : 0, (v.can_make / 140) * 100));
+            const cls = v.can_make <= 0 ? 'out' : v.can_make <= 5 ? 'low' : '';
+            return `
           <div>
             <div class="capacity-row-head">
               <span>${escapeHtml(v.name)}</span>
-              <span class="capacity-val ${cls}">${v.can_make} Frankies possible</span>
+              <span class="capacity-val ${cls}">${v.can_make} ${unitForCap(v.category)} possible</span>
             </div>
             <div class="progress-track">
               <div class="progress-fill ${cls}" style="width: ${pct.toFixed(1)}%"></div>
             </div>
           </div>
         `;
-      })
-      .join('');
+          })
+          .join('')
+      : `<div style="color:#94a3b8;padding:16px 0;font-size:13px;">No items in this category yet.</div>`;
 
     const fbAvgEl = document.getElementById('dash-feedback-avg');
     const fbListEl = document.getElementById('dash-feedback-list');
@@ -1616,10 +1629,19 @@
           .join('')
       : `<div style="color:#94a3b8;padding:16px 0;font-size:13px;">No ingredients mapped to this Frankie yet. Add one below.</div>`;
 
+    const servingUnitUpper =
+      selected.category === 'Quesadillas'
+        ? 'QUESADILLA'
+        : selected.category === 'Fries'
+        ? 'FRIES ORDER'
+        : selected.category === 'Burgers'
+        ? 'BURGER'
+        : 'FRANKIE';
+
     document.getElementById('bom-editor-card').innerHTML = `
       <div class="bom-editor-top">
         <div>
-          <div class="eyebrow-text">RECIPE FORMULA (PER 1 FRANKIE)</div>
+          <div class="eyebrow-text">RECIPE FORMULA (PER 1 ${servingUnitUpper})</div>
           <h2 class="bom-editor-title">${escapeHtml(selected.name)}</h2>
         </div>
         <div class="bom-badges-row">
@@ -1635,7 +1657,7 @@
         </div>
       </div>
 
-      <div class="bom-section-label">INGREDIENTS DEDUCTED PER 1 ROLL SOLD</div>
+      <div class="bom-section-label">INGREDIENTS DEDUCTED PER 1 ${servingUnitUpper} SOLD</div>
       <div class="bom-ingredients-stack">${rowsHtml}</div>
 
       <div class="bom-add-bar">
@@ -3053,6 +3075,17 @@
       });
     }
 
+    // Dashboard Live Menu Capacity Filter Buttons
+    const dashCapPills = document.getElementById('dash-cap-pills');
+    if (dashCapPills) {
+      dashCapPills.addEventListener('click', (e) => {
+        const pill = e.target.closest('.dash-cap-pill');
+        if (!pill) return;
+        ui.dashCapDishGroup = pill.dataset.dish || 'All';
+        renderDashboard();
+      });
+    }
+
     // Recipes (BOM) Dish-Group Filter Buttons
     const bomDishPills = document.getElementById('bom-dish-pills');
     if (bomDishPills) {
@@ -3834,11 +3867,19 @@
         return;
       }
 
-      // BOM Select Frankie
+      // BOM Select Menu Item
       const bomSel = target.closest('.js-bom-select');
       if (bomSel) {
         ui.selectedBomId = Number(bomSel.dataset.id);
         renderBom();
+        const ed = document.getElementById('bom-editor-card');
+        if (ed) {
+          ed.scrollTop = 0;
+          const rect = ed.getBoundingClientRect();
+          if (rect.top < 10 || rect.top > window.innerHeight * 0.7) {
+            ed.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+        }
         return;
       }
 
