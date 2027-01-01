@@ -703,7 +703,6 @@
             <tr data-id="${v.id}" class="${ui.highlightedVarietyId === v.id ? 'is-highlighted-row' : ''}">
               <td>
                 <div class="item-name-main">${escapeHtml(v.name)}</div>
-                <div class="item-ingredients-sub">${escapeHtml(v.ingredients_summary || 'No ingredients mapped')}</div>
               </td>
               <td><span class="cat-badge">${escapeHtml(v.category)}</span></td>
               <td><span class="can-make-pill ${capClass}">${capLabel}</span></td>
