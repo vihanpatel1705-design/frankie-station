@@ -45,6 +45,8 @@
     invCat: 'All',
     invDishGroup: 'All',
     invStatusFilter: 'All',
+    kanbanSearch: '',
+    kanbanSource: 'all',
     dashCapDishGroup: 'All',
     bomDishGroup: 'All',
     selectedBomId: null,
@@ -429,24 +431,12 @@
     if (!isAdmin() && ADMIN_ONLY_TABS.has(tabName)) {
       tabName = 'pos';
     }
-    ui.activeTab = tabName;
-    if (tabName !== 'tracker') {
-      ui.trackedOrderNumber = null;
+    if (tabName === 'tracker') {
+      tabName = 'order-lists';
     }
+    ui.activeTab = tabName;
     document.querySelectorAll('.nav-item').forEach((btn) => {
-      const highlightTab =
-        tabName === 'tracker'
-          ? (
-              ui.previousTab === 'report'
-                ? 'report'
-                : ui.previousTab === 'payments'
-                ? 'payments'
-                : ui.previousTab === 'feedback'
-                ? 'feedback'
-                : 'logs'
-            )
-          : tabName;
-      btn.classList.toggle('active', btn.dataset.tab === highlightTab);
+      btn.classList.toggle('active', btn.dataset.tab === tabName);
     });
     document.querySelectorAll('.tab-view').forEach((view) => {
       view.classList.toggle('active', view.id === 'view-' + tabName);
@@ -455,30 +445,11 @@
       fetchSalesReport();
     } else if (tabName === 'payments') {
       fetchPaymentsReport();
+    } else if (tabName === 'order-lists') {
+      renderOrderListsBoard();
     } else if (tabName === 'pos') {
       maybeNotifyLowStock();
     }
-  }
-
-  function openOrderTracker(orderNumber, fromTab = null) {
-    ui.previousTab = fromTab || (ui.activeTab !== 'tracker' ? ui.activeTab : 'logs');
-    ui.trackedOrderNumber = Number(orderNumber);
-    const backBtn = document.getElementById('btn-tracker-back');
-    if (backBtn) {
-      const backLabel =
-        ui.previousTab === 'report'
-          ? 'Back to Sales Report'
-          : ui.previousTab === 'payments'
-          ? 'Back to Payments'
-          : ui.previousTab === 'feedback'
-          ? 'Back to Customer Feedback'
-          : ui.previousTab === 'pos'
-          ? 'Back to POS & Orders'
-          : 'Back to Order History';
-      backBtn.innerHTML = `<span>←</span><span>${backLabel}</span>`;
-    }
-    switchTab('tracker');
-    renderTracker();
   }
 
   function computeRemainingStockMap() {
@@ -629,6 +600,7 @@
     renderCloudSyncStatus();
     renderSidebarBadge();
     renderPosView();
+    renderOrderListsBoard();
     renderTray();
     renderTopSelling();
     renderDashboard();
@@ -645,9 +617,6 @@
     if (!preserveEditableTabs || ui.activeTab === 'payments') {
       renderPaymentsReport();
     }
-    if (ui.activeTab === 'tracker' && ui.trackedOrderNumber) {
-      renderTracker();
-    }
     if (!preserveEditableTabs && ui.activeTab === 'report') {
       fetchSalesReport();
     } else if (!preserveEditableTabs && ui.activeTab === 'payments') {
@@ -661,6 +630,12 @@
     const count = state.stats.preparing_count || 0;
     badge.textContent = count;
     badge.classList.toggle('hidden', count === 0);
+
+    const olBadge = document.getElementById('nav-order-lists-badge');
+    if (olBadge) {
+      olBadge.textContent = count;
+      olBadge.classList.toggle('hidden', count === 0);
+    }
 
     const fbBadge = document.getElementById('nav-feedback-badge');
     if (fbBadge) {
@@ -737,7 +712,6 @@
               ${o.customizations_summary ? `<div class="kitchen-order-custom">Customize: ${escapeHtml(o.customizations_summary)}</div>` : ''}
             </div>
             <div class="kitchen-actions">
-              <button type="button" class="btn-track-soft js-track-order" data-order="${o.order_number}" data-from="pos">Track</button>
               ${renderAdminCancelBtn(o.order_number, 'btn-cancel-soft', 'Cancel Order', o.status)}
               <button type="button" class="btn-mark-ready js-mark-ready" data-order="${o.order_number}">✓ Mark Ready</button>
             </div>
@@ -1278,7 +1252,7 @@
               </div>
               <div class="fb-review-meta" style="margin-top:4px;">
                 <span>${escapeHtml(fb.date_label || '')}</span>
-                ${fb.order_number ? `<button type="button" class="report-order-btn js-track-order" data-order="${fb.order_number}" data-from="dashboard">#${fb.order_number}</button>` : ''}
+                ${fb.order_number ? `<button type="button" class="report-order-btn js-view-receipt" data-order="${fb.order_number}">#${fb.order_number}</button>` : ''}
               </div>
               <div class="fb-review-comment">${escapeHtml(fb.comment || 'Rated via Customer App')}</div>
             </div>
@@ -1341,7 +1315,7 @@
               <span class="fb-review-name">${escapeHtml(fb.customer_name || 'Customer')}</span>
               ${fb.customer_phone ? `<span class="pos-source-pill">${escapeHtml(fb.customer_phone)}</span>` : ''}
               <span class="online-source-pill">📱 ${escapeHtml(fb.source || 'Customer App')}</span>
-              ${fb.order_number ? `<button type="button" class="report-order-btn js-track-order" data-order="${fb.order_number}" data-from="feedback">Token #${fb.order_number}</button>` : ''}
+              ${fb.order_number ? `<button type="button" class="report-order-btn js-view-receipt" data-order="${fb.order_number}">Token #${fb.order_number}</button>` : ''}
             </div>
             <span class="fb-review-stars" aria-label="${fb.rating} out of 5 stars">${'★'.repeat(fb.rating)}${'☆'.repeat(5 - fb.rating)} (${fb.rating}/5)</span>
           </div>
@@ -1701,7 +1675,6 @@
               <div class="order-action-stack">
                 <div class="order-action-top">
                   <button type="button" class="link-action-orange js-view-receipt" data-order="${o.order_number}">Receipt</button>
-                  <button type="button" class="link-action-dark js-track-order" data-order="${o.order_number}" data-from="logs">Track</button>
                   ${cancelBtn}
                 </div>
               </div>
@@ -1756,7 +1729,7 @@
                 <span>${escapeHtml(lg.customer_label || 'Takeaway / Parcel')}</span>
               </span>
               <div class="log-bottom-actions">
-                <button type="button" class="btn-track-order-pill js-track-order" data-order="${lg.order_number}" data-from="logs">Track Order →</button>
+                <button type="button" class="btn-track-order-pill js-view-receipt" data-order="${lg.order_number}">Receipt →</button>
                 ${canCancelLog ? renderAdminCancelBtn(lg.order_number, 'btn-cancel-order-pill', 'Cancel Order', logOrder.status) : ''}
               </div>
             </div>
@@ -1876,7 +1849,7 @@
               <div class="order-meta-sub">${escapeHtml(r.time_label)}</div>
             </td>
             <td>
-              <button type="button" class="report-order-btn js-track-order" data-order="${r.order_number}" data-from="report">#${r.order_number}</button>
+              <button type="button" class="report-order-btn js-view-receipt" data-order="${r.order_number}">#${r.order_number}</button>
             </td>
             <td>
               <div class="report-primary-cell" style="font-weight:600;">${escapeHtml(r.customer_name)}</div>
@@ -2059,7 +2032,7 @@
               <div class="order-meta-sub">${escapeHtml(r.time_label)}</div>
             </td>
             <td>
-              <button type="button" class="report-order-btn js-track-order" data-order="${r.order_number}" data-from="payments">#${r.order_number}</button>
+              <button type="button" class="report-order-btn js-view-receipt" data-order="${r.order_number}">#${r.order_number}</button>
               ${srcBadge}
             </td>
             <td>
@@ -2074,7 +2047,6 @@
             <td class="text-right">
               <div class="order-action-top" style="justify-content:flex-end;">
                 <button type="button" class="link-action-orange js-view-receipt" data-order="${r.order_number}">Receipt</button>
-                <button type="button" class="link-action-dark js-track-order" data-order="${r.order_number}" data-from="payments">Track</button>
                 ${r.status !== 'Cancelled' ? renderAdminCancelBtn(r.order_number, 'link-action-crimson', 'Cancel Order', r.status) : ''}
               </div>
             </td>
@@ -2092,202 +2064,93 @@
     `;
   }
 
-  function stepCheckSvg() {
-    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
-  }
+  const KANBAN_COLUMNS = [
+    { step: 1, title: 'Order Received', sub: 'Confirmed at counter', cls: 'kb-col-step1' },
+    { step: 2, title: 'Order Preparing', sub: 'Rolling & grilling fresh', cls: 'kb-col-step2' },
+    { step: 3, title: 'Order Ready', sub: 'Ready at pickup counter', cls: 'kb-col-step3' },
+    { step: 4, title: 'Packed & Check', sub: 'Wrapped hot with chutneys', cls: 'kb-col-step4' },
+    { step: 5, title: 'Completed / Served', sub: 'Handed to customer', cls: 'kb-col-step5' },
+  ];
 
-  function stepSvg(stepNum) {
-    if (stepNum === 1) {
-      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>`;
-    }
-    if (stepNum === 2) {
-      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>`;
-    }
-    if (stepNum === 3) {
-      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>`;
-    }
-    if (stepNum === 4) {
-      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>`;
-    }
-    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>`;
-  }
+  function renderOrderListsBoard() {
+    const board = document.getElementById('kanban-board');
+    if (!board || !state) return;
 
-  function renderTracker() {
-    const order = state.orders.find((o) => o.order_number === ui.trackedOrderNumber);
-    const container = document.getElementById('tracker-content');
-    if (!order) {
-      container.innerHTML = `<div class="card panel-card"><p class="td-muted-cell">Order not found.</p></div>`;
-      return;
-    }
+    document.querySelectorAll('#kanban-source-pills .filter-pill').forEach((p) => {
+      p.classList.toggle('active', p.dataset.src === ui.kanbanSource);
+    });
 
-    const stCls =
-      order.status === 'Preparing'
-        ? 'status-preparing'
-        : order.status === 'Completed'
-        ? 'status-completed'
-        : 'status-cancelled';
+    const q = (ui.kanbanSearch || '').trim().toLowerCase();
+    const visibleOrders = (state.orders || []).filter((o) => {
+      if (o.status === 'Cancelled') return false;
+      if (ui.kanbanSource === 'app' && o.source !== 'Customer App') return false;
+      if (ui.kanbanSource === 'pos' && o.source === 'Customer App') return false;
+      if (!q) return true;
+      const hay = `#${o.order_number} ${o.customer_display || ''} ${o.items_summary || ''} ${o.order_type || ''} ${o.customizations_summary || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
 
-    const curStep = order.status === 'Completed' ? 5 : Math.max(1, Math.min(5, order.tracker_step || 1));
-    const steps = state.tracker_steps || [];
-    const itemsPills = order.items
-      .map(
-        (it) => `<span class="tracker-frankie-pill">🔥 ${it.quantity}× ${escapeHtml(it.frankie_name)}</span>`
-      )
-      .join('');
-    const customItemsHtml = (order.items || [])
-      .map((it) => {
-        const spice = (it.spice_level || 'Medium').trim() || 'Medium';
-        const note = (it.custom_note || '').trim();
-        const extra = note ? `${spice} • ${note}` : spice;
-        const isCustom = Boolean(note) || spice !== 'Medium';
-        return `
-          <div class="tracker-custom-row">
-            <span class="tracker-custom-item">${it.quantity}× ${escapeHtml(it.frankie_name)}</span>
-            <span class="tracker-custom-pill ${isCustom ? 'is-custom' : ''}">${escapeHtml(extra)}</span>
-          </div>
-        `;
-      })
-      .join('');
+    const grouped = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+    visibleOrders.forEach((o) => {
+      const stepNum = o.status === 'Completed' ? 5 : Math.max(1, Math.min(5, Number(o.tracker_step || 1)));
+      grouped[stepNum].push(o);
+    });
 
-    const isCancelled = order.status === 'Cancelled';
-    const isCompleted = !isCancelled && (order.status === 'Completed' || curStep >= 5);
-    const nextBtnText = curStep >= 5 ? 'Order Completed ✓' : curStep === 4 ? 'Mark Completed →' : 'Advance Step →';
-    const segsHtml = [1, 2, 3, 4]
-      .map((segIdx) => {
-        const cls = isCancelled
-          ? ''
-          : isCompleted || segIdx + 1 < curStep
-          ? 'completed'
-          : segIdx + 1 === curStep
-          ? 'active-in'
-          : '';
-        return `<div class="stepper-seg ${cls}"></div>`;
-      })
-      .join('');
-
-    container.innerHTML = `
-      <div class="card tracker-summary-card">
-        <div class="tracker-top-row">
-          <div>
-            <div class="tracker-badges-meta">
-              <span class="tracker-order-pill">#${order.order_number}</span>
-              <span class="status-pill ${stCls}">${escapeHtml(order.status)}</span>
-              <span class="tracker-time-meta">${escapeHtml(order.time_label)} • ${escapeHtml(order.order_type)}</span>
-            </div>
-            <h1 class="tracker-main-title">Live Order Tracker</h1>
-          </div>
-          <div class="tracker-grand-wrap">
-            <div class="tracker-grand-label">GRAND TOTAL</div>
-            <div class="tracker-grand-val">₹${order.total}</div>
-          </div>
-        </div>
-
-        <div class="tracker-info-grid">
-          <div class="tracker-info-box">
-            <div class="tracker-info-lbl">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/>
-                <circle cx="12" cy="7" r="4"/>
-              </svg>
-              <span>CUSTOMER NAME</span>
-            </div>
-            <div class="tracker-customer-val">${escapeHtml(order.customer_display)}</div>
-          </div>
-
-          <div class="tracker-info-box">
-            <div class="tracker-info-lbl">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/>
-                <path d="M3 6h18"/>
-                <path d="M16 10a4 4 0 0 1-8 0"/>
-              </svg>
-              <span>FRANKIE NAME(S) ORDERED</span>
-            </div>
-            <div class="tracker-items-pills">${itemsPills}</div>
-          </div>
-
-          <div class="tracker-info-box tracker-info-box-custom">
-            <div class="tracker-info-lbl">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 20h9"/>
-                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
-              </svg>
-              <span>CUSTOMIZATIONS</span>
-            </div>
-            <div class="tracker-custom-list">${customItemsHtml || '<span class="tracker-custom-pill">Standard (Medium)</span>'}</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="card tracker-progress-card">
-        <div class="tracker-progress-head">
-          <div>
-            <h2 class="panel-title">${isCancelled ? 'Order Cancelled' : 'Order Fulfillment Progress'}</h2>
-            <p class="panel-subtitle">${isCancelled ? 'Order cancelled — consumed Frankie stock recorded under Wastage &amp; Variance Loss' : 'Live 5-step tracker synced with Kitchen Queue &amp; Order History'}</p>
-          </div>
-          <span class="tracker-step-badge ${isCancelled ? 'is-cancelled' : ''}">${isCancelled ? 'Cancelled' : `Step ${curStep} of 5`}</span>
-        </div>
-
-        ${isCancelled ? `
-          <div class="tracker-cancelled-card">
-            <div class="tracker-cancelled-steps">
-              <div class="tracker-cancelled-node is-placed">
-                <span class="step-circle">${stepCheckSvg()}</span>
-                <span class="step-label">Order Placed</span>
-                <span class="step-sub">Token #${order.order_number} received</span>
-              </div>
-              <div class="tracker-cancelled-line"></div>
-              <div class="tracker-cancelled-node is-cancelled">
-                <span class="step-circle">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
-                  </svg>
-                </span>
-                <span class="step-label">Order Cancelled</span>
-                <span class="step-sub">Logged under Wastage Loss</span>
-              </div>
-            </div>
-            <div class="tracker-cancelled-banner">
-              Order #${order.order_number} was cancelled. Consumed Frankie ingredients remain deducted from stock and are logged under <strong>Wastage &amp; Variance Loss</strong>.
-            </div>
-          </div>
-        ` : `
-          <div class="stepper-wrap">
-            <div class="stepper-track-segments">${segsHtml}</div>
-            ${steps
-              .map((st) => {
-                const isDone = isCompleted || st.step < curStep;
-                const cls = isDone
-                  ? 'done'
-                  : st.step === curStep
-                  ? 'current'
+    board.innerHTML = KANBAN_COLUMNS.map((col) => {
+      const items = grouped[col.step] || [];
+      const cardsHtml = items.length
+        ? items
+            .map((o) => {
+              const isFocus = Number(ui.trackedOrderNumber) === Number(o.order_number);
+              const isCompleted = col.step >= 5;
+              const backBtn =
+                col.step > 1 && col.step < 5
+                  ? `<button type="button" class="btn-kb-back js-kanban-step" data-order="${o.order_number}" data-step="${col.step - 1}" title="Move back to Step ${col.step - 1}">←</button>`
                   : '';
-                const iconHtml = isDone ? stepCheckSvg() : stepSvg(st.step);
-                return `
-                  <button type="button" class="step-node ${cls} js-tracker-set-step" data-order="${order.order_number}" data-step="${st.step}">
-                    <span class="step-circle">${iconHtml}</span>
-                    <span class="step-label">${escapeHtml(st.label)}</span>
-                    <span class="step-sub">${escapeHtml(st.subtitle)}</span>
-                  </button>
-                `;
-              })
-              .join('')}
-          </div>
+              const advanceBtn = isCompleted
+                ? `<button type="button" class="btn-kb-advance is-done" disabled>Advance Step ✓</button>`
+                : `<button type="button" class="btn-kb-advance js-kanban-step" data-order="${o.order_number}" data-step="${col.step + 1}">Advance Step →</button>`;
+              const cancelBtn = renderAdminCancelBtn(o.order_number, 'btn-kb-cancel', 'Cancel Order', o.status);
+              return `
+                <article class="kb-card ${isFocus ? 'is-focused' : ''}" data-order="${o.order_number}">
+                  <div class="kb-card-head">
+                    <div class="kb-card-badges">
+                      <span class="kb-order-id">#${o.order_number}</span>
+                      ${o.source === 'Customer App' ? '<span class="online-source-pill">App</span>' : '<span class="pos-source-pill">POS</span>'}
+                    </div>
+                    <button type="button" class="kb-receipt-link js-view-receipt" data-order="${o.order_number}">Receipt</button>
+                  </div>
+                  <div class="kb-card-meta">
+                    <strong>${escapeHtml(o.customer_display || o.order_type || 'Customer')}</strong>
+                    <span>• ₹${o.total} • ${escapeHtml(o.time_label || '')}</span>
+                  </div>
+                  <div class="kb-card-type">${escapeHtml(o.order_type || '')}</div>
+                  <div class="kb-card-items">${escapeHtml(o.items_summary || '')}</div>
+                  ${o.customizations_summary ? `<div class="kb-card-custom">${escapeHtml(o.customizations_summary)}</div>` : ''}
+                  <div class="kb-card-actions">
+                    ${backBtn}
+                    ${cancelBtn}
+                    ${advanceBtn}
+                  </div>
+                </article>
+              `;
+            })
+            .join('')
+        : `<div class="kb-col-empty">No orders in ${escapeHtml(col.title)}</div>`;
 
-          <div class="tracker-footer-actions">
-            <button type="button" class="btn-outline js-tracker-set-step" data-order="${order.order_number}" data-step="${curStep - 1}" ${curStep <= 1 ? 'disabled' : ''}>
-              ← Previous Step
-            </button>
-            <div class="tracker-footer-right">
-              ${renderAdminCancelBtn(order.order_number, 'btn-cancel-soft', 'Cancel Order', order.status)}
-              <button type="button" class="btn-primary js-tracker-set-step" data-order="${order.order_number}" data-step="${curStep + 1}" ${curStep >= 5 ? 'disabled' : ''}>
-                ${nextBtnText}
-              </button>
+      return `
+        <div class="kb-col ${col.cls}" data-kb-step="${col.step}">
+          <div class="kb-col-header">
+            <div class="kb-col-title-wrap">
+              <div class="kb-col-title">${escapeHtml(col.title)}</div>
+              <div class="kb-col-sub">${escapeHtml(col.sub)}</div>
             </div>
+            <span class="kb-col-count">${items.length}</span>
           </div>
-        `}
-      </div>
-    `;
+          <div class="kb-col-body">${cardsHtml}</div>
+        </div>
+      `;
+    }).join('');
   }
 
     /* ==================== RECEIPT MODAL ==================== */
@@ -2664,10 +2527,23 @@
       });
     }
 
-    // Back from Live Order Tracker
-    document.getElementById('btn-tracker-back').addEventListener('click', () => {
-      switchTab(ui.previousTab && ui.previousTab !== 'tracker' ? ui.previousTab : 'logs');
-    });
+    // Order Lists Kanban Board search & source filters
+    const kbSearchEl = document.getElementById('kanban-search');
+    if (kbSearchEl) {
+      kbSearchEl.addEventListener('input', (e) => {
+        ui.kanbanSearch = e.target.value || '';
+        renderOrderListsBoard();
+      });
+    }
+    const kbSourcePills = document.getElementById('kanban-source-pills');
+    if (kbSourcePills) {
+      kbSourcePills.addEventListener('click', (e) => {
+        const pill = e.target.closest('.filter-pill');
+        if (!pill) return;
+        ui.kanbanSource = pill.dataset.src || 'all';
+        renderOrderListsBoard();
+      });
+    }
 
     // Shared search suggestions controller for POS & Orders, Frankie Varieties, and Stock Inventory
     function setupSearchAutocomplete({ wrapId, inputId, dropdownId, clearBtnId, renderDropdown, onInput, onSelect, onQuickAdd }) {
@@ -3760,18 +3636,11 @@
         return;
       }
 
-      // Open Order Tracker
-      const trackBtn = target.closest('.js-track-order');
-      if (trackBtn) {
-        openOrderTracker(trackBtn.dataset.order, trackBtn.dataset.from || null);
-        return;
-      }
-
-      // Tracker Step Change (instant optimistic update + serialized backend sync)
-      const stepBtn = target.closest('.js-tracker-set-step');
-      if (stepBtn && !stepBtn.disabled) {
-        const ordNum = Number(stepBtn.dataset.order);
-        const stepNum = Number(stepBtn.dataset.step);
+      // Advance or Step Back Order on Order Lists Kanban Board (updates Customer App live)
+      const kbStepBtn = target.closest('.js-kanban-step');
+      if (kbStepBtn && !kbStepBtn.disabled) {
+        const ordNum = Number(kbStepBtn.dataset.order);
+        const stepNum = Number(kbStepBtn.dataset.step);
         commitTrackerStep(ordNum, stepNum);
         return;
       }
@@ -3983,10 +3852,8 @@
     knownOrderStatusByNum.set(ordNum, nextStatus);
     renderSidebarBadge();
     renderPosView();
+    renderOrderListsBoard();
     renderLogs();
-    if (ui.activeTab === 'tracker' && Number(ui.trackedOrderNumber) === ordNum) {
-      renderTracker();
-    }
     return { ord, prev };
   }
 
@@ -4000,10 +3867,8 @@
     knownOrderStatusByNum.set(Number(snapshot.ord.order_number), snapshot.prev.status);
     renderSidebarBadge();
     renderPosView();
+    renderOrderListsBoard();
     renderLogs();
-    if (ui.activeTab === 'tracker' && Number(ui.trackedOrderNumber) === Number(snapshot.ord.order_number)) {
-      renderTracker();
-    }
   }
 
   function commitTrackerStep(ordNum, stepNum) {
@@ -4114,7 +3979,6 @@
             ${extraNote ? `<div class="new-order-cancelled-reason">${escapeHtml(extraNote)}</div>` : ''}
             <div class="new-order-total-row">
               <span>${escapeHtml(ord.payment_method || 'Cash on Delivery')} • <strong>₹${ord.total}</strong></span>
-              <button type="button" class="btn-outline btn-xs js-popup-track-order" data-order="${ord.order_number}">Track →</button>
             </div>
           </div>
         `;
@@ -4261,13 +4125,6 @@
     const el = document.getElementById(modalId);
     if (!el) return;
     el.addEventListener('click', (e) => {
-      const trackBtn = e.target.closest('.js-popup-track-order');
-      if (trackBtn) {
-        const ordNum = Number(trackBtn.dataset.order);
-        onDismiss();
-        if (ordNum) openOrderTracker(ordNum, 'pos');
-        return;
-      }
       if (okBtnId && e.target.closest(`#${okBtnId}`)) {
         onConfirm();
         return;
@@ -4484,7 +4341,7 @@
   applyPosSoundUi(ui.soundEnabled, false);
   bindEvents();
   if (ui.trackedOrderNumber) {
-    switchTab('tracker');
+    switchTab('order-lists');
   }
   renderAll();
   startLivePosPolling();

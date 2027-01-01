@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20270101f" />
+  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20270101g" />
 </head>
 <body class="{% if not is_admin %}role-cashier{% endif %}">
   <div class="app-shell">
@@ -41,6 +41,18 @@
               <span>POS &amp; Orders</span>
             </span>
             <span class="nav-badge" id="nav-preparing-badge">1</span>
+          </button>
+
+          <button type="button" class="nav-item" data-tab="order-lists">
+            <span class="nav-item-left">
+              <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="4.5" height="16" rx="1"/>
+                <rect x="9.75" y="4" width="4.5" height="11" rx="1"/>
+                <rect x="16.5" y="4" width="4.5" height="14" rx="1"/>
+              </svg>
+              <span>Order Lists</span>
+            </span>
+            <span class="nav-badge hidden" id="nav-order-lists-badge">0</span>
           </button>
 
           <button type="button" class="nav-item" data-tab="dashboard">
@@ -1193,16 +1205,32 @@
         <div class="fb-reviews-list" id="feedback-list"></div>
       </section>
 
-      <!-- VIEW 8: Live Order Tracker (inside main pane with sidebar visible) -->
-      <section class="tab-view" id="view-tracker">
-        <div class="tracker-back-row">
-          <button type="button" class="btn-outline btn-back-history" id="btn-tracker-back">
-            <span>←</span>
-            <span>Back to Order History</span>
-          </button>
+      <!-- TAB: Order Lists (5-Stage Kanban Board synced live with Customer App Track Order) -->
+      <section class="tab-view" id="view-order-lists">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Order Lists</h1>
+            <p class="page-subtitle">Kanban board synced live with Customer App Track Order — click Advance Step on any order to move it forward.</p>
+          </div>
+          <div class="header-actions kanban-header-meta">
+            <div class="search-wrap kanban-search-wrap">
+              <svg class="search-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"/>
+                <path d="m21 21-4.3-4.3"/>
+              </svg>
+              <input type="text" id="kanban-search" class="search-input" placeholder="Search #order, customer, item..." autocomplete="off" />
+            </div>
+            <div class="pill-group" id="kanban-source-pills">
+              <button type="button" class="filter-pill active" data-src="all">All</button>
+              <button type="button" class="filter-pill" data-src="app">Customer App</button>
+              <button type="button" class="filter-pill" data-src="pos">Counter POS</button>
+            </div>
+          </div>
         </div>
 
-        <div id="tracker-content"></div>
+        <div class="kanban-board-wrap">
+          <div class="kanban-board" id="kanban-board"></div>
+        </div>
       </section>
     </main>
   </div>
@@ -1685,8 +1713,8 @@
   {{ initial_payments_report|json_script:"initial-payments-report" }}
   {{ initial_tracker_order|json_script:"initial-tracker-order" }}
   {{ firebase_web_config|json_script:"firebase-web-config" }}
-  <script type="module" src="{% static 'pos/js/firebase_auth.js' %}?v=20270101f"></script>
-  <script src="{% static 'pos/js/upi_qr.js' %}?v=20270101f"></script>
-  <script src="{% static 'pos/js/app.js' %}?v=20270101f"></script>
+  <script type="module" src="{% static 'pos/js/firebase_auth.js' %}?v=20270101g"></script>
+  <script src="{% static 'pos/js/upi_qr.js' %}?v=20270101g"></script>
+  <script src="{% static 'pos/js/app.js' %}?v=20270101g"></script>
 </body>
 </html>

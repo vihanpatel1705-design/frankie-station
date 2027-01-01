@@ -1867,18 +1867,31 @@ class PaymentsReportTests(TestCase):
             self.assertIn('id="nav-feedback-badge"', html)
             self.assertIn('id="dash-feedback-list"', html)
 
-    def test_cancel_order_beside_track_and_direct_upi_qr_popup(self):
+    def test_order_lists_kanban_board_no_website_tracker_and_direct_upi_qr(self):
         from pathlib import Path
 
         static_root = Path(__file__).resolve().parent / 'static' / 'pos'
+        tmpl_root = Path(__file__).resolve().parent / 'templates' / 'pos'
         js_src = (static_root / 'js' / 'app.js').read_text(encoding='utf-8')
         css_src = (static_root / 'css' / 'styles.css').read_text(encoding='utf-8')
+        html_src = (tmpl_root / 'index.html').read_text(encoding='utf-8')
 
-        # Cancel Order appears alongside Track across Kitchen Queue, Logs, Payments & Tracker (for both Admin & Preparing orders on Cashier)
+        # Order Lists sidebar nav right under POS & Orders & Kanban Board only inside Order Lists
+        self.assertIn('data-tab="order-lists"', html_src)
+        self.assertIn('id="view-order-lists"', html_src)
+        self.assertIn('id="kanban-board"', html_src)
+        self.assertLess(html_src.index('data-tab="pos"'), html_src.index('data-tab="order-lists"'))
+        self.assertLess(html_src.index('data-tab="order-lists"'), html_src.index('data-tab="dashboard"'))
+        self.assertNotIn('id="view-tracker"', html_src)
+        self.assertNotIn('js-track-order', js_src)
+        self.assertIn('function renderOrderListsBoard(', js_src)
+        self.assertIn('Advance Step', js_src)
+
+        # Cancel Order works across Kitchen Queue, Logs, Kanban Order Lists & Payments
         self.assertIn('function renderAdminCancelBtn(', js_src)
         self.assertIn("renderAdminCancelBtn(o.order_number, 'btn-cancel-soft', 'Cancel Order', o.status)", js_src)
         self.assertIn("renderAdminCancelBtn(lg.order_number, 'btn-cancel-order-pill', 'Cancel Order', logOrder.status)", js_src)
-        self.assertIn("renderAdminCancelBtn(order.order_number, 'btn-cancel-soft', 'Cancel Order', order.status)", js_src)
+        self.assertIn("renderAdminCancelBtn(o.order_number, 'btn-kb-cancel', 'Cancel Order', o.status)", js_src)
         self.assertIn("renderAdminCancelBtn(r.order_number, 'link-action-crimson', 'Cancel Order', r.status)", js_src)
         self.assertIn("const canCancel = isAdmin() || (ord && ord.status === 'Preparing');", js_src)
 
@@ -1889,7 +1902,8 @@ class PaymentsReportTests(TestCase):
 
         self.assertIn('.btn-cancel-soft', css_src)
         self.assertIn('.btn-cancel-order-pill', css_src)
-        self.assertIn('.log-bottom-actions', css_src)
+        self.assertIn('.kanban-board', css_src)
+        self.assertIn('.btn-kb-advance', css_src)
         self.assertIn('.dish-group-pill', css_src)
 
     def test_full_menu_categories_inventory_filters_and_cashier_preparing_cancel(self):
