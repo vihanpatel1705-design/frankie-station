@@ -827,12 +827,37 @@ body.role-cashier [data-admin-only="1"] {
 }
 
 .pos-table thead th {
-  padding: 10px 10px;
-  font-size: 10px;
+  padding: 12px 12px;
+  font-size: 11px;
 }
 
 .pos-table tbody td {
-  padding: 12px 10px;
+  padding: 20px 12px;
+}
+
+.pos-table .item-name-main {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.pos-table .cat-badge {
+  font-size: 12px;
+  padding: 4px 11px;
+}
+
+.pos-table .can-make-pill {
+  font-size: 12px;
+  padding: 4px 11px;
+}
+
+.pos-table .price-cell {
+  font-size: 15.5px;
+}
+
+.pos-table .btn-sm-orange {
+  padding: 8px 14px;
+  font-size: 12.5px;
 }
 
 .pos-table .item-ingredients-sub {
