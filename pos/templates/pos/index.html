@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20261231p" />
+  <link rel="stylesheet" href="{% static 'pos/css/styles.css' %}?v=20270101a" />
 </head>
 <body class="{% if not is_admin %}role-cashier{% endif %}">
   <div class="app-shell">
@@ -1637,8 +1637,8 @@
   {{ initial_payments_report|json_script:"initial-payments-report" }}
   {{ initial_tracker_order|json_script:"initial-tracker-order" }}
   {{ firebase_web_config|json_script:"firebase-web-config" }}
-  <script type="module" src="{% static 'pos/js/firebase_auth.js' %}?v=20261231p"></script>
-  <script src="{% static 'pos/js/upi_qr.js' %}?v=20261231p"></script>
-  <script src="{% static 'pos/js/app.js' %}?v=20261231p"></script>
+  <script type="module" src="{% static 'pos/js/firebase_auth.js' %}?v=20270101a"></script>
+  <script src="{% static 'pos/js/upi_qr.js' %}?v=20270101a"></script>
+  <script src="{% static 'pos/js/app.js' %}?v=20270101a"></script>
 </body>
 </html>

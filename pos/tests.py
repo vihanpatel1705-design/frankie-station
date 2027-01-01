@@ -1863,3 +1863,26 @@ class PaymentsReportTests(TestCase):
             self.assertIn('id="view-feedback"', html)
             self.assertIn('id="nav-feedback-badge"', html)
             self.assertIn('id="dash-feedback-list"', html)
+
+    def test_cancel_order_beside_track_and_direct_upi_qr_popup(self):
+        from pathlib import Path
+
+        static_root = Path(__file__).resolve().parent / 'static' / 'pos'
+        js_src = (static_root / 'js' / 'app.js').read_text(encoding='utf-8')
+        css_src = (static_root / 'css' / 'styles.css').read_text(encoding='utf-8')
+
+        # Cancel Order appears alongside Track across Kitchen Queue, Logs, Payments & Tracker
+        self.assertIn('function renderAdminCancelBtn(', js_src)
+        self.assertIn("renderAdminCancelBtn(o.order_number, 'btn-cancel-soft')", js_src)
+        self.assertIn("renderAdminCancelBtn(lg.order_number, 'btn-cancel-order-pill')", js_src)
+        self.assertIn("renderAdminCancelBtn(order.order_number, 'btn-cancel-soft')", js_src)
+        self.assertIn("renderAdminCancelBtn(r.order_number, 'link-action-crimson')", js_src)
+
+        # Clicking Google Pay / Paytm / PhonePe / Other UPI App directly pops up QR modal
+        panel_idx = js_src.index("trayOnlinePanel.addEventListener('click'")
+        panel_block = js_src[panel_idx : panel_idx + 350]
+        self.assertIn('openPosQrExpandModal()', panel_block)
+
+        self.assertIn('.btn-cancel-soft', css_src)
+        self.assertIn('.btn-cancel-order-pill', css_src)
+        self.assertIn('.log-bottom-actions', css_src)

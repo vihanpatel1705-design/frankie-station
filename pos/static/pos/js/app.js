@@ -86,6 +86,11 @@
     return Boolean(state && state.current_user && state.current_user.is_admin);
   }
 
+  function renderAdminCancelBtn(orderNumber, btnClass, label = 'Cancel Order') {
+    if (!isAdmin() || !orderNumber) return '';
+    return `<button type="button" class="${btnClass} js-cancel-order" data-order="${Number(orderNumber)}">${label}</button>`;
+  }
+
   function syncRoleUi() {
     const admin = isAdmin();
     document.body.classList.toggle('role-cashier', !admin);
@@ -714,6 +719,7 @@
             </div>
             <div class="kitchen-actions">
               <button type="button" class="btn-track-soft js-track-order" data-order="${o.order_number}" data-from="pos">Track</button>
+              ${renderAdminCancelBtn(o.order_number, 'btn-cancel-soft')}
               <button type="button" class="btn-mark-ready js-mark-ready" data-order="${o.order_number}">✓ Mark Ready</button>
             </div>
           </div>
@@ -1063,7 +1069,10 @@
 
   function openPosQrExpandModal() {
     const info = buildPosUpiUri();
-    if (!info.upiId || !info.uri) return;
+    if (!info.upiId || !info.uri) {
+      showToast('Set SHOP_UPI_ID in .env to show live UPI QR', true);
+      return;
+    }
     const appLbl = UPI_METHOD_NAMES[selectedOnlineMethod] || 'UPI App';
     populatePosQrModal(info, appLbl);
     openModal('modal-pos-upi-qr');
@@ -1585,8 +1594,8 @@
         const cancelBtn = !adminUser
           ? ''
           : o.status !== 'Cancelled'
-          ? `<button type="button" class="link-action-crimson js-cancel-order" data-order="${o.order_number}">Cancel &amp; Refund</button>`
-          : `<span style="color:#94a3b8;font-size:11.5px;">Refunded</span>`;
+          ? renderAdminCancelBtn(o.order_number, 'link-action-crimson')
+          : `<span style="color:#94a3b8;font-size:11.5px;">Cancelled</span>`;
         return `
           <tr>
             <td>
@@ -1604,8 +1613,8 @@
                 <div class="order-action-top">
                   <button type="button" class="link-action-orange js-view-receipt" data-order="${o.order_number}">Receipt</button>
                   <button type="button" class="link-action-dark js-track-order" data-order="${o.order_number}" data-from="logs">Track</button>
+                  ${cancelBtn}
                 </div>
-                ${cancelBtn}
               </div>
             </td>
           </tr>
@@ -1643,6 +1652,10 @@
           cls = 'log-count';
           icon = '⚖';
         }
+        const logOrder = lg.order_number
+          ? state.orders.find((x) => Number(x.order_number) === Number(lg.order_number))
+          : null;
+        const canCancelLog = Boolean(adminUser && logOrder && logOrder.status !== 'Cancelled');
         const footerHtml = lg.order_number
           ? `
             <div class="log-bottom-row">
@@ -1653,7 +1666,10 @@
                 </svg>
                 <span>${escapeHtml(lg.customer_label || 'Takeaway / Parcel')}</span>
               </span>
-              <button type="button" class="btn-track-order-pill js-track-order" data-order="${lg.order_number}" data-from="logs">Track Order →</button>
+              <div class="log-bottom-actions">
+                <button type="button" class="btn-track-order-pill js-track-order" data-order="${lg.order_number}" data-from="logs">Track Order →</button>
+                ${canCancelLog ? renderAdminCancelBtn(lg.order_number, 'btn-cancel-order-pill') : ''}
+              </div>
             </div>
           `
           : '';
@@ -1970,6 +1986,7 @@
               <div class="order-action-top" style="justify-content:flex-end;">
                 <button type="button" class="link-action-orange js-view-receipt" data-order="${r.order_number}">Receipt</button>
                 <button type="button" class="link-action-dark js-track-order" data-order="${r.order_number}" data-from="payments">Track</button>
+                ${r.status !== 'Cancelled' ? renderAdminCancelBtn(r.order_number, 'link-action-crimson') : ''}
               </div>
             </td>
           </tr>
@@ -2172,9 +2189,12 @@
             <button type="button" class="btn-outline js-tracker-set-step" data-order="${order.order_number}" data-step="${curStep - 1}" ${curStep <= 1 ? 'disabled' : ''}>
               ← Previous Step
             </button>
-            <button type="button" class="btn-primary js-tracker-set-step" data-order="${order.order_number}" data-step="${curStep + 1}" ${curStep >= 5 ? 'disabled' : ''}>
-              ${nextBtnText}
-            </button>
+            <div class="tracker-footer-right">
+              ${renderAdminCancelBtn(order.order_number, 'btn-cancel-soft')}
+              <button type="button" class="btn-primary js-tracker-set-step" data-order="${order.order_number}" data-step="${curStep + 1}" ${curStep >= 5 ? 'disabled' : ''}>
+                ${nextBtnText}
+              </button>
+            </div>
           </div>
         `}
       </div>
@@ -2745,6 +2765,7 @@
         const appBtn = e.target.closest('.tray-app-pill');
         if (!appBtn) return;
         setPosPaymentPicker('online', appBtn.dataset.posAppMethod || 'UPI (GPay)');
+        openPosQrExpandModal();
       });
     }
 

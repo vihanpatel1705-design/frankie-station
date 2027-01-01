@@ -996,6 +996,22 @@ body.role-cashier [data-admin-only="1"] {
   background: #ffedd5;
 }
 
+.btn-cancel-soft {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #dc2626;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-cancel-soft:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+}
+
 .btn-mark-ready {
   padding: 7px 14px;
   border-radius: 8px;
@@ -2393,6 +2409,29 @@ body.role-cashier [data-admin-only="1"] {
   background: #ffedd5;
 }
 
+.log-bottom-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-cancel-order-pill {
+  padding: 4px 11px;
+  border-radius: 7px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #dc2626;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-cancel-order-pill:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+}
+
 /* ==================== LIVE ORDER TRACKER ==================== */
 .tracker-back-row {
   margin-bottom: 12px;
@@ -2690,8 +2729,17 @@ body.role-cashier [data-admin-only="1"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
   padding-top: 16px;
   border-top: 1px solid var(--border-soft);
+}
+
+.tracker-footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .tracker-footer-actions button:disabled {
@@ -4704,6 +4752,20 @@ html[data-theme='dark'] .btn-track-soft:hover {
   background: #442212;
   border-color: var(--orange-border);
   color: var(--orange-hover);
+}
+
+html[data-theme='dark'] .btn-cancel-soft,
+html[data-theme='dark'] .btn-cancel-order-pill {
+  background: rgba(220, 38, 38, 0.14);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
+}
+
+html[data-theme='dark'] .btn-cancel-soft:hover,
+html[data-theme='dark'] .btn-cancel-order-pill:hover {
+  background: rgba(220, 38, 38, 0.26);
+  border-color: #f87171;
+  color: #fecaca;
 }
 
 html[data-theme='dark'] .filter-pill.active,
